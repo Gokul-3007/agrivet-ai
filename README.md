@@ -46,7 +46,7 @@ The root `render.yaml` is configured for a Render Node.js Web Service:
 
 | Setting | Value |
 | --- | --- |
-| Service name | `agrivet-backend` |
+| Service name | `agrivet-ai-backend` |
 | Branch | `main` |
 | Root Directory | `backend` |
 | Build Command | `npm ci` |
@@ -69,16 +69,16 @@ Set or confirm these Render environment variables:
 | `JWT_SECRET` | Generate a unique secret of at least 32 characters |
 | `JWT_EXPIRES_IN` | `15m` |
 
-Render assigns the service's public hostname after creation. Do not assume a hostname in advance. Once Render provides it, check `https://<actual-render-host>/api/healthz`; expect HTTP 200 with `demoMode: false` and `mongoConnected: true`.
+The existing service's assigned URL is `https://agrivet-ai-backend.onrender.com`. After deployment, check `https://agrivet-ai-backend.onrender.com/api/healthz`; expect HTTP 200 with `demoMode: false` and `mongoConnected: true`.
 
 ## Vercel frontend deployment
 
 In the Vercel project settings, set **Root Directory** to `frontend`. [frontend/vercel.json](./frontend/vercel.json) specifies `npm ci`, `npm run build`, and `dist` as the output directory.
 
-Set these Vercel Production environment variables, replacing the placeholder with the hostname assigned by Render:
+Set these Vercel Production environment variables:
 
 ```text
-VITE_API_URL=https://<actual-render-host>/api
+VITE_API_URL=https://agrivet-ai-backend.onrender.com/api
 VITE_GOOGLE_CLIENT_ID=<same-client-id-as-render>
 ```
 
@@ -106,4 +106,21 @@ npm audit --omit=dev --prefix backend
 npm audit --omit=dev --prefix frontend
 ```
 
-The intended GitHub destination is the private repository `Gokul-3007/agrivet-ai`. Fetch its existing `main` history before staging changes, preserve all existing root-level application files, and use a normal fast-forward push only; never force-push.
+The existing Render service is `agrivet-ai-backend` at `https://agrivet-ai-backend.onrender.com`. Reuse it rather than creating a duplicate. Apply the configuration in Render's existing service settings and verify the live health endpoint after deployment.
+
+## Original Vite starter notes
+
+This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+
+Currently, two official plugins are available:
+
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+
+## React Compiler
+
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+
+## Expanding the Oxlint configuration
+
+If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.

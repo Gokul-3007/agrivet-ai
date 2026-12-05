@@ -1,0 +1,104 @@
+{
+  "animals": [
+    {
+      "_id": "demo-1796390752438",
+      "animalId": "AV-3784",
+      "name": "kanmani",
+      "species": "Cow",
+      "breed": "jersey",
+      "gender": "Female",
+      "dateOfBirth": "2020-02-11",
+      "weightKg": 290,
+      "earTag": "987456",
+      "farm": "Green Valley Farm",
+      "group": "Dairy Group A",
+      "healthStatus": "Healthy",
+      "temperature": 38,
+      "heartRate": 78
+    }
+  ],
+  "users": [
+    {
+      "name": "Arun",
+      "email": "gokulbm3004@gmail.com",
+      "password": "$2b$10$cpshJ9DtOO3fTpxWzgwVD.ZmLlLOYTm8BhX/3h5ODooWt1t42FpPm",
+      "role": "Farmer"
+    }
+  ],
+  "assessments": [
+    {
+      "_id": "assessment-1796396858780-wvarpj",
+      "animalId": "AV-6342",
+      "inputs": {
+        "animalId": "AV-6342",
+        "symptoms": [
+          "Fever",
+          "Loss of appetite",
+          "Skin lesions",
+          "Reduced milk production"
+        ],
+        "temperature": 1,
+        "temperatureUnit": "Celsius (°C)",
+        "heartRate": 90000000000000,
+        "feedIntake": "Reduced",
+        "activity": "Severe change",
+        "description": "hii"
+      },
+      "result": {
+        "possibleConditions": [
+          "Veterinary examination required"
+        ],
+        "riskLevel": "Moderate",
+        "reportedSymptoms": [
+          "Fever",
+          "Loss of appetite",
+          "Skin lesions",
+          "Reduced milk production"
+        ],
+        "reasoning": "Conservative rule-based triage. No validated image model was used.",
+        "missingInformation": [
+          "Clinical examination",
+          "Relevant disease history"
+        ],
+        "recommendedNextSteps": [
+          "Contact a qualified veterinarian",
+          "Record the animal ID and observed symptoms"
+        ],
+        "veterinaryConsultation": true,
+        "imageClassificationAvailable": false,
+        "preliminary": true
+      },
+      "method": "conservative-rule-triage",
+      "verified": false,
+      "createdAt": "2026-12-04T15:07:38.780Z"
+    }
+  ],
+  "health": [
+    {
+      "_id": "health-1796448696047-lqhqfj",
+      "animalId": "AV-3784",
+      "eventDate": "2026-12-05T00:00:00.000Z",
+      "temperature": 38.5,
+      "heartRate": 78,
+      "healthStatus": "Healthy",
+      "notes": "",
+      "source": "manual",
+      "createdAt": "2026-12-05T05:31:36.047Z"
+    }
+  ],
+  "fertility": [],
+  "nutrition": [],
+  "vaccination": [],
+  "outbreaks": [
+    {
+      "_id": "outbreak-1796439735407-oao5tc",
+      "district": "Madurai",
+      "observedSigns": "reduced food intake",
+      "animalId": "AV-3784",
+      "reportDate": "2026-12-05T00:00:00.000Z",
+      "status": "Unverified",
+      "createdAt": "2026-12-05T03:02:15.407Z"
+    }
+  ],
+  "supportTickets": []
+}
