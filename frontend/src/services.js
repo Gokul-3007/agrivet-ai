@@ -77,6 +77,11 @@ export async function sendChat(messages, language) {
   return data.data;
 }
 
+export async function sendVoiceGuide(message, language, currentRoute, history, workflowState = null, signal = undefined) {
+  const { data } = await api.post('/voice-guide', { message, language, currentRoute, history, workflowState }, { signal });
+  return data.data;
+}
+
 export async function assessAnimal(inputs) {
   const { data } = await api.post('/ai/assess', inputs);
   return data;
