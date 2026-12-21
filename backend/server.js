@@ -406,6 +406,287 @@ app.patch('/api/notifications/:id/read',(req,res)=>res.status(503).json({success
 app.delete('/api/notifications/:id',(req,res)=>res.status(503).json({success:false,message:'Notifications are derived from saved records and cannot be deleted'}));
 app.post('/api/sensors/telemetry',(req,res)=>res.status(503).json({success:false,message:'Physical sensor registration and device authentication are not configured'}));
 
+app.post('/api/voice-guide',async(req,res)=>{
+  const appRoutes=[
+    {route:'/',target:'dashboard',label:'Dashboard',desc:'Farm livestock summary, alerts, sensor status, and overview'},
+    {route:'/livestock',target:'livestock-menu',label:'My Livestock',desc:'List/grid of registered animals, search, filters, and Add Livestock button'},
+    {route:'/livestock/add',target:'add-livestock-menu',label:'Add Livestock',desc:'Form to register a new animal (name, species, breed, gender, age, DOB, weight, ear tag, farm, group, temperature, heart rate, health status)'},
+    {route:'/ai-detection',target:'ai-detection',label:'AI Disease Detection',desc:'Disease assessment page (currently unavailable without validated veterinary model)'},
+    {route:'/health-monitoring',target:'health-monitoring',label:'Health Monitoring',desc:'Clinical readings (temperature, heart rate, status, notes)'},
+    {route:'/fertility',target:'fertility',label:'Fertility Management',desc:'Reproductive records and checkups'},
+    {route:'/nutrition',target:'nutrition',label:'Nutrition Monitoring',desc:'Feed, water and weight records'},
+    {route:'/vaccination',target:'vaccination',label:'Vaccination Tracker',desc:'Veterinarian-provided vaccination schedules and records'},
+    {route:'/outbreak-map',target:'outbreak-map',label:'Disease Outbreak Map',desc:'Map and unverified suspected disease outbreak reports'},
+    {route:'/veterinary',target:'veterinary',label:'Veterinary Finder',desc:'Live OpenStreetMap search for nearby veterinary clinics'},
+    {route:'/ai-assistant',target:'ai-assistant',label:'AI Assistant',desc:'Text chat with AgriVet AI Assistant'},
+    {route:'/analytics',target:'analytics',label:'Analytics',desc:'Livestock statistics and charts'},
+    {route:'/reports',target:'reports',label:'Health Reports',desc:'Preview and export PDF/CSV health reports'},
+    {route:'/sensors',target:'sensors',label:'Sensor Management',desc:'Sensor status overview (physical sensor telemetry not configured)'},
+    {route:'/notifications',target:'notifications',label:'Notifications',desc:'Health follow-up reminders derived from saved livestock records'},
+    {route:'/settings',target:'settings',label:'Settings',desc:'Profile, farm name, district, language, units, alerts, profile picture, and JSON backup'},
+    {route:'/contact',target:'contact',label:'Contact',desc:'Send a message to support'},
+    {route:'/support',target:'support',label:'Support',desc:'Getting started guides and support tickets'}
+  ];
+  const allowedRoutes=new Set(appRoutes.map(item=>item.route));
+  const allowedTargets=new Set([
+    'dashboard','livestock-menu','add-livestock-menu','add-livestock',
+    'livestock-search','livestock-table','save-form','cow-name',
+    'livestock-species','livestock-breed','livestock-health','save-livestock',
+    'ai-detection','health-monitoring','fertility','nutrition','vaccination',
+    'outbreak-map','veterinary','ai-assistant','ai-assistant-input',
+    'send-ai-message','analytics','reports','sensors','notifications',
+    'settings','settings-language','settings-save','contact','support','profile-menu'
+  ]);
+  const {message='',language='English',currentRoute='/',history=[],workflowState=null}=req.body||{};
+  const question=String(message||'').trim();
+  if(!question)return res.status(400).json({success:false,message:'Enter a voice guide request'});
+  const rawLang=String(language||'English').trim();
+  const languageName=/tamil|^ta/i.test(rawLang)?'Tamil':/hindi|^hi/i.test(rawLang)?'Hindi':'English';
+  const locale=languageName==='Tamil'?'ta-IN':languageName==='Hindi'?'hi-IN':'en-IN';
+  const safeCurrentRoute=allowedRoutes.has(String(currentRoute))?String(currentRoute):'/';
+  const activeWorkflow=workflowState&&workflowState.workflow==='add-livestock'&&Number.isInteger(workflowState.step)?workflowState:null;
+  const lowerQuestion=question.toLowerCase();
+  const key=process.env.GROQ_API_KEY;
+
+  function localize(ta,hi,en){
+    return languageName==='Tamil'?ta:languageName==='Hindi'?hi:en;
+  }
+  function addGuideStepForRoute(routePath){
+    if(routePath==='/livestock/add'){
+      return {
+        targetElement:'cow-name',
+        spokenResponse:localize(
+          'நீங்கள் ஏற்கனவே கால்நடை சேர்க்கும் பக்கத்தில் உள்ளீர்கள். இப்போது விலங்கின் பெயரை உள்ளிடுங்கள்.',
+          'आप पहले से पशुधन जोड़ने वाले पृष्ठ पर हैं। अब पशु का नाम दर्ज करें।',
+          'You are already on the Add Livestock page. Now enter the animal name.'
+        )
+      };
+    }
+    if(routePath==='/livestock'){
+      return {
+        targetElement:'add-livestock',
+        spokenResponse:localize(
+          'நீங்கள் கால்நடை பட்டியல் பக்கத்தில் உள்ளீர்கள். இப்போது “Add Livestock” பட்டனை அழுத்துங்கள்.',
+          'आप पशुधन सूची पृष्ठ पर हैं। अब “Add Livestock” बटन दबाएँ।',
+          'You are on the My Livestock page. Now click the Add Livestock button.'
+        )
+      };
+    }
+    return {
+      targetElement:'livestock-menu',
+      spokenResponse:localize(
+        'முதலில் “My Livestock” பிரிவைத் திறக்கவும்.',
+        'पहले “My Livestock” अनुभाग खोलें।',
+        'First, open the My Livestock section.'
+      )
+    };
+  }
+  function isAddLivestockIntent(text){
+    const l=text.toLowerCase();
+    // Avoid matching feed/medicine/symptom questions such as "what should I add to my cow's feed"
+    if(/feed|ration|water|milk|medicine|vaccine|diet|தீவனம்|மருந்து|चारा|दवा|खाना/.test(l))return false;
+    return (
+      /\b(add|register|create|new)\b.{0,20}\b(cow|livestock|animal|cattle|buffalo|goat|sheep|poultry)\b/.test(l)||
+      /\bhow (do i|to|can i) (add|register)\b.{0,20}\b(cow|livestock|animal|cattle|buffalo|goat|sheep|poultry)\b/.test(l)||
+      /(மாடு|கால்நடை|பசு|விலங்கு).{0,20}(சேர்|பதிவு|புதிய)/.test(text)||
+      /(சேர்|பதிவு|புதிய).{0,20}(மாடு|கால்நடை|பசு|விலங்கு)/.test(text)||
+      /(गाय|पशु|पशुधन|जानवर|भैंस|बकरी).{0,20}(जोड़|पंजीकरण|नया|नई|ऐड|डाल)/.test(text)||
+      /(जोड़|पंजीकरण|नया|नई).{0,20}(गाय|पशु|पशुधन|जानवर|भैंस|बकरी)/.test(text)
+    );
+  }
+  function detectExplicitNavigation(text){
+    const l=text.toLowerCase();
+    const hasNavVerb=/\b(open|go to|navigate|show|take me to|view)\b|திற|செல்|காட்டு|பார்|खोल|जाओ|दिखा|ले चलो/.test(l);
+    if(!hasNavVerb)return null;
+    if(/\b(dashboard|home)\b|முகப்பு|டாட்ச்|डैशबोर्ड|होम/.test(l))return {route:'/',target:'dashboard',label:localize('முகப்பு பலகை','डैशबोर्ड','Dashboard')};
+    if(/\b(add livestock|add animal page)\b/.test(l))return {route:'/livestock/add',target:'add-livestock-menu',label:localize('கால்நடை சேர்க்க','पशुधन जोड़ें','Add Livestock')};
+    if(/\b(livestock|my animals|herd|cattle list)\b|கால்நடை பட்டியல்|என் கால்நடை|पशुधन सूची|मेरे पशु/.test(l))return {route:'/livestock',target:'livestock-menu',label:localize('என் கால்நடைகள்','मेरे पशुधन','My Livestock')};
+    if(/\b(settings|preferences)\b|அமைப்பு|सेटिंग/.test(l))return {route:'/settings',target:'settings',label:localize('அமைப்புகள்','सेटिंग्स','Settings')};
+    if(/\b(profile)\b|சுயவிவர|प्रोफाइल/.test(l))return {route:'/settings',target:'profile-menu',label:localize('சுயவிவரம்','प्रोफ़ाइल','Profile')};
+    if(/\b(ai assistant|chat)\b|உதவியாளர்|सहायक|चैट/.test(l))return {route:'/ai-assistant',target:'ai-assistant',label:localize('AI உதவியாளர்','AI सहायक','AI Assistant')};
+    if(/\b(disease detection|ai detection)\b|நோய் கண்டறிதல்|रोग पहचान/.test(l))return {route:'/ai-detection',target:'ai-detection',label:localize('AI நோய் கண்டறிதல்','AI रोग पहचान','AI Disease Detection')};
+    if(/\b(health monitoring|health page)\b|உடல்நல|स्वास्थ्य/.test(l))return {route:'/health-monitoring',target:'health-monitoring',label:localize('உடல்நல கண்காணிப்பு','स्वास्थ्य निगरानी','Health Monitoring')};
+    if(/\b(fertility)\b|இனப்பெருக்க|प्रजनन/.test(l))return {route:'/fertility',target:'fertility',label:localize('இனப்பெருக்க மேலாண்மை','प्रजनन प्रबंधन','Fertility Management')};
+    if(/\b(nutrition)\b|ஊட்டச்சத்து|पोषण/.test(l))return {route:'/nutrition',target:'nutrition',label:localize('ஊட்டச்சத்து கண்காணிப்பு','पोषण निगरानी','Nutrition Monitoring')};
+    if(/\b(vaccination|vaccine)\b|தடுப்பூசி|टीकाकरण/.test(l))return {route:'/vaccination',target:'vaccination',label:localize('தடுப்பூசி கண்காணிப்பு','टीकाकरण ट्रैकर','Vaccination Tracker')};
+    if(/\b(outbreak map|outbreak)\b|பரவுதல் வரைபடம்|प्रकोप मानचित्र/.test(l))return {route:'/outbreak-map',target:'outbreak-map',label:localize('நோய் பரவல் வரைபடம்','रोग प्रकोप मानचित्र','Disease Outbreak Map')};
+    if(/\b(veterinary|vet finder|vet clinic|nearby vet)\b|கால்நடை மருத்துவர்|पशु चिकित्सक/.test(l))return {route:'/veterinary',target:'veterinary',label:localize('கால்நடை மருத்துவர் தேடல்','पशु चिकित्सक खोजक','Veterinary Finder')};
+    if(/\b(analytics|charts|stats)\b|பகுப்பாய்வு|विश्लेषण/.test(l))return {route:'/analytics',target:'analytics',label:localize('பகுப்பாய்வு','विश्लेषण','Analytics')};
+    if(/\b(reports|health reports)\b|அறிக்கை|रिपोर्ट/.test(l))return {route:'/reports',target:'reports',label:localize('சுகாதார அறிக்கைகள்','स्वास्थ्य रिपोर्ट','Health Reports')};
+    if(/\b(sensors?)\b|சென்சார்|सेंसर/.test(l))return {route:'/sensors',target:'sensors',label:localize('சென்சார் மேலாண்மை','सेंसर प्रबंधन','Sensor Management')};
+    if(/\b(notifications?|alerts?)\b|அறிவிப்பு|सूचना/.test(l))return {route:'/notifications',target:'notifications',label:localize('அறிவிப்புகள்','सूचनाएँ','Notifications')};
+    if(/\b(contact)\b|தொடர்பு|संपर्क/.test(l))return {route:'/contact',target:'contact',label:localize('தொடர்பு','संपर्क','Contact')};
+    if(/\b(support|help centre|help center)\b|உதவி மையம்|सहायता/.test(l))return {route:'/support',target:'support',label:localize('உதவி மையம்','सहायता केंद्र','Support')};
+    return null;
+  }
+  function isCancelIntent(text){
+    return /\b(cancel|stop guide|stop guidance|exit guide)\b|ரத்து|வழிகாட்டி நிறுத்து|रद्द|गाइड बंद/.test(text.toLowerCase());
+  }
+  function isRepeatIntent(text){
+    return /\b(repeat|again|what should i do|what next|stuck|help me|i don't understand)\b|மீண்டும்|புரியவில்லை|அடுத்து என்ன|இங்கே என்ன|फिर से|दोबारा|समझ नहीं|क्या करूँ|यहाँ क्या/.test(text.toLowerCase());
+  }
+
+  if(isCancelIntent(question)){
+    return res.json({success:true,data:{
+      intent:'CANCEL_GUIDE',language:locale,action:'COMPLETE',route:null,targetElement:null,workflow:null,
+      spokenResponse:localize('வழிகாட்டுதலை நிறுத்திவிட்டேன். எப்போது வேண்டுமானாலும் கேட்கலாம்.','मैंने मार्गदर्शन रोक दिया है। आप कभी भी फिर से पूछ सकते हैं।','Okay, I have stopped the guidance. Ask me anytime you need help.'),
+      nextStep:'COMPLETE',provider:'rule'
+    },offline:false});
+  }
+  if(activeWorkflow&&isRepeatIntent(question)){
+    return res.json({success:true,data:{
+      intent:'REPEAT_STEP',language:locale,action:'HIGHLIGHT',route:null,targetElement:activeWorkflow.expectedTarget||null,workflow:activeWorkflow.workflow,
+      spokenResponse:localize('இப்போதைய படியை மீண்டும் காட்டுகிறேன்.','मैं वर्तमान चरण को फिर से दिखा रहा हूँ।','Here is your current step again.'),
+      nextStep:'WAIT_FOR_USER_ACTION',provider:'rule'
+    },offline:false});
+  }
+  if(isAddLivestockIntent(question)){
+    const step=addGuideStepForRoute(safeCurrentRoute);
+    return res.json({success:true,data:{
+      intent:'GUIDE_USER',language:locale,action:'HIGHLIGHT',route:null,targetElement:step.targetElement,workflow:'add-livestock',
+      spokenResponse:step.spokenResponse,nextStep:'WAIT_FOR_USER_ACTION',provider:'rule'
+    },offline:false});
+  }
+  const explicitNav=detectExplicitNavigation(question);
+  if(explicitNav&&!activeWorkflow){
+    return res.json({success:true,data:{
+      intent:'NAVIGATE',language:locale,action:explicitNav.route!==safeCurrentRoute?'NAVIGATE':'HIGHLIGHT',route:explicitNav.route,targetElement:explicitNav.target,workflow:null,
+      spokenResponse:localize(
+        `${explicitNav.label} பக்கத்தைத் திறக்கிறேன்.`,
+        `${explicitNav.label} पृष्ठ खोल रहा हूँ।`,
+        `Opening ${explicitNav.label}.`
+      ),
+      nextStep:'COMPLETE',provider:'rule'
+    },offline:false});
+  }
+
+  function fallbackResponse(){
+    const pageInfo=appRoutes.find(item=>item.route===safeCurrentRoute)||appRoutes[0];
+    const spokenResponse=activeWorkflow
+      ?localize(
+        'இப்போது AI சேவை இணைக்கப்படவில்லை. இந்தப் படியை முடித்து தொடரலாம்.',
+        'अभी AI सेवा उपलब्ध नहीं है। आप वर्तमान चरण पूरा करके आगे बढ़ सकते हैं।',
+        'The AI service is temporarily unavailable. Please continue with the highlighted step.'
+      )
+      :localize(
+        `இப்போது நீங்கள் ${pageInfo.label} பக்கத்தில் உள்ளீர்கள். தயவுசெய்து மீண்டும் கேட்கவும்.`,
+        `अभी आप ${pageInfo.label} पृष्ठ पर हैं। कृपया अपना प्रश्न फिर से पूछें।`,
+        `You are currently on ${pageInfo.label}. I could not reach the AI service right now—please try again.`
+      );
+    return {
+      intent:activeWorkflow?'ANSWER':'EXPLAIN',
+      language:locale,
+      action:activeWorkflow?'HIGHLIGHT':'EXPLAIN',
+      route:null,
+      targetElement:activeWorkflow?.expectedTarget||null,
+      workflow:activeWorkflow?.workflow||null,
+      spokenResponse,
+      nextStep:activeWorkflow?'WAIT_FOR_USER_ACTION':'CONTINUE_GUIDE',
+      provider:'fallback'
+    };
+  }
+
+  if(!key){
+    return res.json({success:true,data:fallbackResponse(),offline:true});
+  }
+
+  const routeCatalog=appRoutes.map(r=>`${r.route} (target:"${r.target}"): ${r.label} - ${r.desc}`).join('\n');
+  const workflowPrompt=activeWorkflow
+    ?`Active guided workflow: "${activeWorkflow.workflow}", current step index: ${activeWorkflow.step}, expected targetElement: "${activeWorkflow.expectedTarget||''}", expected action: "${activeWorkflow.expectedAction||''}".
+CRITICAL: The user is in the middle of a step-by-step workflow. Do NOT abandon or reset the workflow and do NOT navigate away from ${safeCurrentRoute} unless the user explicitly asks to go to a completely different page. If the user asks a side question, answer it briefly in 1-2 sentences, set intent="ANSWER", action="EXPLAIN", route=null, targetElement="${activeWorkflow.expectedTarget||''}", nextStep="WAIT_FOR_USER_ACTION".`
+    :`No active guided workflow.`;
+
+  const systemPrompt=`You are the AgriVet AI hands-free voice assistant. Respond ONLY with a single valid JSON object.
+MANDATORY LANGUAGE: Reply entirely in ${languageName} (${locale}) using ONLY ${languageName==='Tamil'?'Tamil script and standard 0-9 numerals':languageName==='Hindi'?'Devanagari script and standard 0-9 numerals':'English'}.
+Preserve and understand the user's original ${languageName} input directly. Do not force English words except exact UI button labels when quoting them (e.g. "My Livestock", "Add Livestock").
+Keep spokenResponse concise (1 to 2 short spoken sentences max) so it sounds natural when read aloud.
+Current route: ${safeCurrentRoute}.
+${workflowPrompt}
+
+Actual AgriVet AI routes & features (NEVER invent any page, button, field, or feature outside this list):
+${routeCatalog}
+
+Allowed routes: ${JSON.stringify([...allowedRoutes])}.
+Allowed targets: ${JSON.stringify([...allowedTargets])}.
+Allowed intents: ["GUIDE_USER","NAVIGATE","ANSWER","ASK"].
+Allowed actions: ["NAVIGATE","HIGHLIGHT","EXPLAIN","COMPLETE"].
+Allowed nextStep: ["WAIT_FOR_USER_ACTION","CONTINUE_GUIDE","COMPLETE"].
+
+Strict rules:
+- If the user asks how to add/register a cow, buffalo, goat, sheep, poultry, or livestock, set intent="GUIDE_USER", workflow="add-livestock", action="HIGHLIGHT", route=null, nextStep="WAIT_FOR_USER_ACTION", and pick ONLY the single first step target for ${safeCurrentRoute} ("livestock-menu" if not on /livestock or /livestock/add; "add-livestock" if on /livestock; "cow-name" if on /livestock/add).
+- Never explain the entire workflow at once. Never give two instructions in the same turn.
+- If the user asks to navigate to an existing page, return intent="NAVIGATE", action="NAVIGATE", valid route and targetElement.
+- If the user asks a general question (animal health, feeding, care, app usage), answer it concisely with intent="ANSWER", action="EXPLAIN", route=null (unless they asked to go there). Never diagnose or prescribe medication; recommend a veterinarian for specific symptoms or urgent distress.
+- Return ONLY JSON with this shape:
+{"intent":"ANSWER","language":"${locale}","action":"EXPLAIN","route":null,"targetElement":null,"workflow":null,"spokenResponse":"...","nextStep":"CONTINUE_GUIDE"}`;
+
+  const chatHistory=Array.isArray(history)?history.slice(-8):[];
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),12000);
+  try{
+    const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+      method:'POST',
+      signal:controller.signal,
+      headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},
+      body:JSON.stringify({
+        model:process.env.GROQ_MODEL||'llama-3.3-70b-versatile',
+        messages:[
+          {role:'system',content:systemPrompt},
+          ...chatHistory.map(item=>({role:item.role==='assistant'?'assistant':'user',content:String(item.content||'').slice(0,500)})),
+          {role:'user',content:question}
+        ],
+        temperature:0.15,
+        max_tokens:900,
+        response_format:{type:'json_object'}
+      })
+    });
+    if(!response.ok){
+      console.error('Groq voice guide failed:',response.status);
+      return res.json({success:true,data:fallbackResponse(),offline:true});
+    }
+    const payload=await response.json();
+    const rawContent=String(payload.choices?.[0]?.message?.content||'').trim();
+    let parsed;
+    try{parsed=JSON.parse(rawContent)}catch(error){
+      console.error('Groq voice guide JSON parse failed:',rawContent.slice(0,200));
+      return res.json({success:true,data:fallbackResponse(),offline:true});
+    }
+    const spokenResponse=String(parsed.spokenResponse||'').trim();
+    const languageMatchesResponse=languageName==='Tamil'
+      ?/\p{Script=Tamil}/u.test(spokenResponse)
+      :languageName==='Hindi'
+        ?/\p{Script=Devanagari}/u.test(spokenResponse)
+        :/[A-Za-z]/.test(spokenResponse);
+    if(!spokenResponse||!languageMatchesResponse){
+      console.warn('Groq voice guide language mismatch for',languageName,spokenResponse.slice(0,80));
+      return res.json({success:true,data:fallbackResponse(),offline:true});
+    }
+    const parsedRoute=parsed.route&&allowedRoutes.has(parsed.route)?parsed.route:null;
+    const parsedTarget=parsed.targetElement&&allowedTargets.has(parsed.targetElement)?parsed.targetElement:null;
+    const parsedWorkflow=parsed.workflow==='add-livestock'?'add-livestock':(activeWorkflow?activeWorkflow.workflow:null);
+    const keepWorkflow=Boolean(activeWorkflow&&parsed.intent==='ANSWER');
+    const safe={
+      intent:['GUIDE_USER','NAVIGATE','ASK','ANSWER'].includes(parsed.intent)?parsed.intent:'ANSWER',
+      language:locale,
+      action:keepWorkflow?'EXPLAIN':(['NAVIGATE','HIGHLIGHT','EXPLAIN','COMPLETE'].includes(parsed.action)?parsed.action:'EXPLAIN'),
+      route:keepWorkflow?null:(parsedRoute&&parsed.action==='NAVIGATE'?parsedRoute:null),
+      targetElement:keepWorkflow?(activeWorkflow.expectedTarget||null):(parsedWorkflow==='add-livestock'?addGuideStepForRoute(safeCurrentRoute).targetElement:parsedTarget),
+      workflow:parsedWorkflow,
+      spokenResponse:spokenResponse.slice(0,1000),
+      nextStep:keepWorkflow?'WAIT_FOR_USER_ACTION':(['WAIT_FOR_USER_ACTION','CONTINUE_GUIDE','COMPLETE'].includes(parsed.nextStep)?parsed.nextStep:'CONTINUE_GUIDE'),
+      provider:'groq'
+    };
+    if(safe.action==='NAVIGATE'&&!safe.route){
+      safe.action=safe.targetElement?'HIGHLIGHT':'EXPLAIN';
+    }
+    return res.json({success:true,data:safe,offline:false});
+  }catch(error){
+    console.error('Groq voice guide request failed:',error.message);
+    return res.json({success:true,data:fallbackResponse(),offline:true});
+  }finally{
+    clearTimeout(timeout);
+  }
+});
 app.post('/api/chat',(req,res)=>{
   const {messages=[],language='English'}=req.body;
   const question=String(messages[messages.length-1]?.content||'').trim();
