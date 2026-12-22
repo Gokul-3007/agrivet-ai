@@ -47,14 +47,9 @@ export async function deleteAnimal(animalId) {
   return data;
 }
 
-export async function getOutbreakReports() {
-  const { data } = await api.get('/outbreaks');
-  return data.data;
-}
-
-export async function createOutbreakReport(report) {
-  const { data } = await api.post('/outbreaks', report);
-  return data.data;
+export async function getSpeechAudio(text, lang) {
+  const { data } = await api.post('/tts', { text, lang }, { responseType: 'blob', timeout: 30000 });
+  return data;
 }
 
 export async function getSupportTickets() {

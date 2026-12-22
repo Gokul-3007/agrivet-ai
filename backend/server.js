@@ -61,12 +61,11 @@ function readDemoStore(){
       fertility:Array.isArray(stored.fertility)?stored.fertility:[],
       nutrition:Array.isArray(stored.nutrition)?stored.nutrition:[],
       vaccination:Array.isArray(stored.vaccination)?stored.vaccination:[],
-      outbreaks:Array.isArray(stored.outbreaks)?stored.outbreaks:[],
       supportTickets:Array.isArray(stored.supportTickets)?stored.supportTickets:[]
     };
   }catch(error){
     if(error.code!=='ENOENT')console.error('Could not read demo store:',error.message);
-    return {animals:[],users:[],assessments:[],health:[],fertility:[],nutrition:[],vaccination:[],outbreaks:[],supportTickets:[]};
+    return {animals:[],users:[],assessments:[],health:[],fertility:[],nutrition:[],vaccination:[],supportTickets:[]};
   }
 }
 let demoStore=readDemoStore();
@@ -81,7 +80,7 @@ function persistDemoStore(){
 const demoFixtureIds=new Set(['AV-1042','AV-1184','AV-1089','AV-1156','AV-1201','AV-1218']);
 if(DEMO_MODE){
   let changed=false;
-  for(const key of ['animals','health','assessments','fertility','nutrition','vaccination','outbreaks']){
+  for(const key of ['animals','health','assessments','fertility','nutrition','vaccination']){
     const remaining=demoStore[key].filter(record=>!demoFixtureIds.has(record.animalId));
     if(remaining.length!==demoStore[key].length){demoStore[key]=remaining;changed=true}
   }
@@ -107,8 +106,6 @@ const assessmentSchema=new mongoose.Schema({animalId:String,inputs:Object,result
 const DiseaseAssessment=mongoose.models.DiseaseAssessment||mongoose.model('DiseaseAssessment',assessmentSchema);
 const moduleRecordSchema=new mongoose.Schema({type:{type:String,enum:['fertility','nutrition','vaccination'],required:true},animalId:{type:String,required:true},eventDate:{type:Date,required:true},fields:{type:mongoose.Schema.Types.Mixed,default:{}},notes:String,owner:{type:mongoose.Schema.Types.ObjectId,ref:'User',required:true}},{timestamps:true});
 const ModuleRecord=mongoose.models.ModuleRecord||mongoose.model('ModuleRecord',moduleRecordSchema);
-const outbreakSchema=new mongoose.Schema({district:{type:String,required:true},observedSigns:{type:String,required:true},animalId:String,reportDate:{type:Date,required:true},status:{type:String,default:'Unverified'},owner:{type:mongoose.Schema.Types.ObjectId,ref:'User',required:true}},{timestamps:true});
-const OutbreakReport=mongoose.models.OutbreakReport||mongoose.model('OutbreakReport',outbreakSchema);
 const supportTicketSchema=new mongoose.Schema({ticketId:{type:String,required:true,unique:true},category:{type:String,required:true},subject:{type:String,required:true},description:{type:String,required:true},status:{type:String,default:'Open'},owner:{type:mongoose.Schema.Types.ObjectId,ref:'User',required:true}},{timestamps:true});
 const SupportTicket=mongoose.models.SupportTicket||mongoose.model('SupportTicket',supportTicketSchema);
 
@@ -216,6 +213,46 @@ app.get('/api/auth/me',auth,(req,res)=>res.json({success:true,user:req.user}));
 app.patch('/api/auth/password',auth,(req,res)=>res.json({success:true,message:'Password updated'}));
 
 app.use('/api',auth);
+
+// Speech fallback for Tamil/Hindi: many browsers (e.g. Chrome on Windows) ship no ta-IN/hi-IN voice,
+// so the assistant asks the server for MP3 audio instead of staying silent.
+const TTS_LANGUAGES=new Set(['ta','hi','en']);
+function splitTextForSpeech(text,maxLength=180){
+  const chunks=[];
+  let current='';
+  for(const piece of text.split(/(?<=[.!?।,;:\n])\s+|\s+/u)){
+    if(!piece)continue;
+    if((current?`${current} ${piece}`:piece).length<=maxLength){current=current?`${current} ${piece}`:piece;continue}
+    if(current)chunks.push(current);
+    // A single very long word is hard-split so no request exceeds the provider limit.
+    current=piece;
+    while(current.length>maxLength){chunks.push(current.slice(0,maxLength));current=current.slice(maxLength)}
+  }
+  if(current)chunks.push(current);
+  return chunks;
+}
+app.post('/api/tts',async(req,res)=>{
+  const lang=String(req.body?.lang||'').slice(0,2).toLowerCase();
+  const text=String(req.body?.text||'').replace(/\s+/g,' ').trim();
+  if(!TTS_LANGUAGES.has(lang))return res.status(400).json({success:false,message:'Unsupported speech language'});
+  if(!text)return res.status(400).json({success:false,message:'Text is required'});
+  if(text.length>3000)return res.status(413).json({success:false,message:'Text is too long to speak'});
+  try{
+    const parts=[];
+    for(const chunk of splitTextForSpeech(text)){
+      const url=`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(chunk)}`;
+      const response=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(10000)});
+      if(!response.ok||!String(response.headers.get('content-type')).includes('audio'))throw new Error(`Speech provider returned ${response.status}`);
+      parts.push(Buffer.from(await response.arrayBuffer()));
+    }
+    // MP3 frames can be concatenated directly into one playable stream.
+    res.set({'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=3600'});
+    res.send(Buffer.concat(parts));
+  }catch(error){
+    console.error('Speech synthesis failed:',error.message);
+    res.status(502).json({success:false,message:'Speech audio is temporarily unavailable'});
+  }
+});
 
 app.get('/api/settings',async(req,res)=>{
   if(!mongoConnected)return res.status(503).json({success:false,message:'Settings require a connected database'});
@@ -416,8 +453,7 @@ app.post('/api/voice-guide',async(req,res)=>{
     {route:'/fertility',target:'fertility',label:'Fertility Management',desc:'Reproductive records and checkups'},
     {route:'/nutrition',target:'nutrition',label:'Nutrition Monitoring',desc:'Feed, water and weight records'},
     {route:'/vaccination',target:'vaccination',label:'Vaccination Tracker',desc:'Veterinarian-provided vaccination schedules and records'},
-    {route:'/outbreak-map',target:'outbreak-map',label:'Disease Outbreak Map',desc:'Map and unverified suspected disease outbreak reports'},
-    {route:'/veterinary',target:'veterinary',label:'Veterinary Finder',desc:'Live OpenStreetMap search for nearby veterinary clinics'},
+    {route:'/veterinary',target:'veterinary',label:'Veterinary Finder',desc:'Google Maps search for veterinary clinics near an entered address or the current location'},
     {route:'/ai-assistant',target:'ai-assistant',label:'AI Assistant',desc:'Text chat with AgriVet AI Assistant'},
     {route:'/analytics',target:'analytics',label:'Analytics',desc:'Livestock statistics and charts'},
     {route:'/reports',target:'reports',label:'Health Reports',desc:'Preview and export PDF/CSV health reports'},
@@ -433,7 +469,7 @@ app.post('/api/voice-guide',async(req,res)=>{
     'livestock-search','livestock-table','save-form','cow-name',
     'livestock-species','livestock-breed','livestock-health','save-livestock',
     'ai-detection','health-monitoring','fertility','nutrition','vaccination',
-    'outbreak-map','veterinary','ai-assistant','ai-assistant-input',
+    'veterinary','ai-assistant','ai-assistant-input',
     'send-ai-message','analytics','reports','sensors','notifications',
     'settings','settings-language','settings-save','contact','support','profile-menu'
   ]);
@@ -509,7 +545,6 @@ app.post('/api/voice-guide',async(req,res)=>{
     if(/\b(fertility)\b|இனப்பெருக்க|प्रजनन/.test(l))return {route:'/fertility',target:'fertility',label:localize('இனப்பெருக்க மேலாண்மை','प्रजनन प्रबंधन','Fertility Management')};
     if(/\b(nutrition)\b|ஊட்டச்சத்து|पोषण/.test(l))return {route:'/nutrition',target:'nutrition',label:localize('ஊட்டச்சத்து கண்காணிப்பு','पोषण निगरानी','Nutrition Monitoring')};
     if(/\b(vaccination|vaccine)\b|தடுப்பூசி|टीकाकरण/.test(l))return {route:'/vaccination',target:'vaccination',label:localize('தடுப்பூசி கண்காணிப்பு','टीकाकरण ट्रैकर','Vaccination Tracker')};
-    if(/\b(outbreak map|outbreak)\b|பரவுதல் வரைபடம்|प्रकोप मानचित्र/.test(l))return {route:'/outbreak-map',target:'outbreak-map',label:localize('நோய் பரவல் வரைபடம்','रोग प्रकोप मानचित्र','Disease Outbreak Map')};
     if(/\b(veterinary|vet finder|vet clinic|nearby vet)\b|கால்நடை மருத்துவர்|पशु चिकित्सक/.test(l))return {route:'/veterinary',target:'veterinary',label:localize('கால்நடை மருத்துவர் தேடல்','पशु चिकित्सक खोजक','Veterinary Finder')};
     if(/\b(analytics|charts|stats)\b|பகுப்பாய்வு|विश्लेषण/.test(l))return {route:'/analytics',target:'analytics',label:localize('பகுப்பாய்வு','विश्लेषण','Analytics')};
     if(/\b(reports|health reports)\b|அறிக்கை|रिपोर्ट/.test(l))return {route:'/reports',target:'reports',label:localize('சுகாதார அறிக்கைகள்','स्वास्थ्य रिपोर्ट','Health Reports')};
@@ -745,26 +780,6 @@ app.post('/api/contact',async(req,res)=>{
     owner:req.user.id
   });
   res.status(201).json({success:true,message:'Contact message submitted',data:ticket});
-});
-app.get('/api/outbreaks',async(req,res)=>{
-  const reports=mongoConnected?await OutbreakReport.find({owner:req.user.id}).sort({reportDate:-1,createdAt:-1}):demoStore.outbreaks;
-  res.json({success:true,data:reports});
-});
-app.post('/api/outbreaks',async(req,res)=>{
-  const {district,observedSigns,animalId}=req.body;
-  const reportDate=req.body.reportDate?new Date(req.body.reportDate):new Date();
-  if(!district||!String(observedSigns||'').trim())return res.status(400).json({success:false,message:'District and observed signs are required'});
-  if(Number.isNaN(reportDate.getTime()))return res.status(400).json({success:false,message:'A valid report date is required'});
-  if(mongoConnected&&animalId&&!await Animal.exists({animalId:String(animalId).trim(),owner:req.user.id}))return res.status(404).json({success:false,message:'Animal not found'});
-  const report={district:String(district).trim(),observedSigns:String(observedSigns).trim(),animalId:String(animalId||'').trim()||undefined,reportDate,status:'Unverified',owner:req.user.id};
-  if(mongoConnected){
-    const saved=await OutbreakReport.create(report);
-    return res.status(201).json({success:true,data:saved,message:'Unverified report submitted'});
-  }
-  const saved={_id:`outbreak-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,...report,reportDate:reportDate.toISOString(),createdAt:new Date().toISOString()};
-  demoStore.outbreaks.unshift(saved);
-  persistDemoStore();
-  res.status(201).json({success:true,data:saved,message:'Unverified report submitted'});
 });
 app.get('/api/support/tickets',async(req,res)=>{
   const tickets=mongoConnected?await SupportTicket.find({owner:req.user.id}).sort({createdAt:-1}):demoStore.supportTickets;

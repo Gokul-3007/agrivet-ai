@@ -3,17 +3,14 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { Toaster, toast } from 'react-hot-toast';
 import {
   Activity, Bell, ChevronDown, CircleHelp, Contact as ContactIcon, HeartPulse,
-  LayoutDashboard, Leaf, MapPin, Menu, MessageCircle, PawPrint, Plus, Search, Trash2,
+  LayoutDashboard, Leaf, Menu, MessageCircle, PawPrint, Plus, Search, Trash2,
   Settings as SettingsIcon, ShieldPlus, Stethoscope, Syringe, X, BarChart3,
   FileText, Cpu, LogOut, Mic, MicOff, Pause, Square, Volume2
 } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
-import L from 'leaflet';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import 'leaflet/dist/leaflet.css';
-import { assessAnimal, createAnimal, createAccount, createContactMessage, createModuleRecord, createOutbreakReport, createSupportTicket, deleteAnimal as deleteAnimalRequest, getAnimals, getModuleRecords, getOutbreakReports, getProjectSettings, getSupportTickets, googleLogin as googleLoginRequest, login as loginRequest, saveAssessment, saveProjectSettings, sendChat, sendVoiceGuide } from './services';
+import { assessAnimal, createAnimal, createAccount, createContactMessage, createModuleRecord, createSupportTicket, deleteAnimal as deleteAnimalRequest, getAnimals, getModuleRecords, getProjectSettings, getSpeechAudio, getSupportTickets, googleLogin as googleLoginRequest, login as loginRequest, saveAssessment, saveProjectSettings, sendChat, sendVoiceGuide } from './services';
 import './App.css';
 
 const demoAnimals = [];
@@ -39,7 +36,7 @@ const translations = {
   Tamil: {
     Dashboard:'முகப்பு பலகை','My Livestock':'என் கால்நடைகள்','Add Livestock':'கால்நடை சேர்க்க','AI Disease Detection':'AI நோய் கண்டறிதல்',
     'Health Monitoring':'உடல்நல கண்காணிப்பு','Fertility Management':'இனப்பெருக்க மேலாண்மை','Nutrition Monitoring':'ஊட்டச்சத்து கண்காணிப்பு',
-    'Vaccination Tracker':'தடுப்பூசி கண்காணிப்பு','Disease Outbreak Map':'நோய் பரவல் வரைபடம்','Veterinary Finder':'கால்நடை மருத்துவர் தேடல்',
+    'Vaccination Tracker':'தடுப்பூசி கண்காணிப்பு','Veterinary Finder':'கால்நடை மருத்துவர் தேடல்',
     'AI Assistant':'AI உதவியாளர்','Analytics':'பகுப்பாய்வு','Health Reports':'உடல்நல அறிக்கைகள்','Sensor Management':'சென்சார் மேலாண்மை',
     Notifications:'அறிவிப்புகள்',Settings:'அமைப்புகள்',Contact:'தொடர்பு',Support:'உதவி','LIVESTOCK MANAGEMENT':'கால்நடை மேலாண்மை',
     Fertility:'இனப்பெருக்கம்',Health:'உடல்நலம்',Nutrition:'ஊட்டச்சத்து','AI Detection':'AI கண்டறிதல்',Vaccination:'தடுப்பூசி',
@@ -191,7 +188,7 @@ const translations = {
   Hindi: {
     Dashboard:'डैशबोर्ड','My Livestock':'मेरे पशुधन','Add Livestock':'पशुधन जोड़ें','AI Disease Detection':'AI रोग पहचान',
     'Health Monitoring':'स्वास्थ्य निगरानी','Fertility Management':'प्रजनन प्रबंधन','Nutrition Monitoring':'पोषण निगरानी',
-    'Vaccination Tracker':'टीकाकरण ट्रैकर','Disease Outbreak Map':'रोग प्रकोप मानचित्र','Veterinary Finder':'पशु चिकित्सक खोजें',
+    'Vaccination Tracker':'टीकाकरण ट्रैकर','Veterinary Finder':'पशु चिकित्सक खोजें',
     'AI Assistant':'AI सहायक','Analytics':'विश्लेषण','Health Reports':'स्वास्थ्य रिपोर्ट','Sensor Management':'सेंसर प्रबंधन',
     Notifications:'सूचनाएं',Settings:'सेटिंग्स',Contact:'संपर्क',Support:'सहायता','LIVESTOCK MANAGEMENT':'पशुधन प्रबंधन',
     Fertility:'प्रजनन',Health:'स्वास्थ्य',Nutrition:'पोषण','AI Detection':'AI पहचान',Vaccination:'टीकाकरण',
@@ -431,7 +428,7 @@ const nav = [
   ['/','Dashboard',LayoutDashboard], ['/livestock','My Livestock',PawPrint], ['/livestock/add','Add Livestock',Plus],
   ['/ai-detection','AI Disease Detection',ShieldPlus], ['/health-monitoring','Health Monitoring',HeartPulse],
   ['/fertility','Fertility Management',Activity], ['/nutrition','Nutrition Monitoring',Leaf],
-  ['/vaccination','Vaccination Tracker',Syringe], ['/outbreak-map','Disease Outbreak Map',MapPin],
+  ['/vaccination','Vaccination Tracker',Syringe],
   ['/veterinary','Veterinary Finder',Stethoscope], ['/ai-assistant','AI Assistant',MessageCircle],
   ['/analytics','Analytics',BarChart3], ['/reports','Health Reports',FileText],
   ['/sensors','Sensor Management',Cpu], ['/notifications','Notifications',Bell],
@@ -447,7 +444,6 @@ const globalSearchPages=[
   {label:'Fertility Management',path:'/fertility',keywords:'reproduction breeding pregnancy heat'},
   {label:'Nutrition Monitoring',path:'/nutrition',keywords:'feed food water diet'},
   {label:'Vaccination Tracker',path:'/vaccination',keywords:'vaccines immunization schedule'},
-  {label:'Disease Outbreak Map',path:'/outbreak-map',keywords:'outbreak map suspected disease reports'},
   {label:'Veterinary Finder',path:'/veterinary',keywords:'vet doctor clinic'},
   {label:'AI Assistant',path:'/ai-assistant',keywords:'chat help ask question'},
   {label:'Analytics',path:'/analytics',keywords:'statistics metrics'},
@@ -521,7 +517,6 @@ const sidebarGuideTargets={
   '/fertility':'fertility',
   '/nutrition':'nutrition',
   '/vaccination':'vaccination',
-  '/outbreak-map':'outbreak-map',
   '/veterinary':'veterinary',
   '/ai-assistant':'ai-assistant',
   '/analytics':'analytics',
@@ -1051,69 +1046,6 @@ function Profile(){
   return <><PageHeader title={`${animal.name} — ${animal.id}`} subtitle={`${t(animal.species)} · ${animal.breed||t('Breed not recorded')}`} actions={<><button className="btn primary" onClick={downloadPassport}>{t('QR Passport')}</button><button type="button" className="btn light danger-action" disabled={deleting} onClick={removeAnimal}><Trash2 size={14}/>{deleting?t('Deleting...'):t('Delete')}</button></>}/><div className="stat-row"><StatCard title="Health Status" value={t(animal.status)} detail={`${healthRecords.length} ${t('saved records')}`}/><StatCard title="Age" value={formatAnimalAge(animal)} detail={t('From animal profile')}/><StatCard title="Weight" value={weightDisplay} detail={t('From animal profile')}/><StatCard title="Vaccination" value={nextVaccination?new Date(nextVaccination.fields.nextDueDate).toLocaleDateString():'—'} detail={nextVaccination?.fields.vaccineName||t('No due date recorded')}/></div><div className="module-grid"><Card title="Health History"><div className="table-wrap"><table><thead><tr><th>{t('Date')}</th><th>{t('Temperature')}</th><th>{t('Heart rate (BPM)')}</th><th>{t('Health Status')}</th></tr></thead><tbody>{healthRecords.map(record=><tr key={record._id}><td>{new Date(record.eventDate||record.createdAt).toLocaleDateString()}</td><td>{record.temperature==null?'—':`${record.temperature} °C`}</td><td>{record.heartRate??'—'}</td><td>{record.healthStatus||'—'}</td></tr>)}{!healthRecords.length&&<tr><td colSpan="4">{t('No health records available')}</td></tr>}</tbody></table></div></Card><Card title="Profile Details"><p><b>{t('Species')}:</b> {t(animal.species)}</p><p><b>{t('Breed')}:</b> {animal.breed||'—'}</p><p><b>{t('Farm')}:</b> {animal.farm||settings.farmName||'—'}</p><p><b>{t('Group')}:</b> {animal.group||'—'}</p></Card></div></>
 }
 
-const outbreakDistricts={
-  Coimbatore:[11.0168,76.9558],
-  Madurai:[9.9252,78.1198],
-  Chennai:[13.0827,80.2707],
-  Tiruppur:[11.1085,77.3411],
-  Erode:[11.341,77.7172],
-  Salem:[11.6643,78.146]
-};
-
-function MapPage(){
-  const {animals}=useAnimals();
-  const {t}=useLanguage();
-  const [reports,setReports]=useState([]);
-  const [showReportForm,setShowReportForm]=useState(false);
-  const [saving,setSaving]=useState(false);
-  useEffect(()=>{
-    let active=true;
-    getOutbreakReports().then(rows=>{if(active)setReports(rows)}).catch(error=>{
-      console.error('Could not load outbreak reports:',error);
-      if(active)toast.error(t('Could not load outbreak reports'));
-    });
-    return ()=>{active=false};
-  },[t]);
-  const outbreakIcon=L.divIcon({className:'outbreak-marker',html:'<span>!</span>',iconSize:[26,26],iconAnchor:[13,13]});
-  async function submitReport(event){
-    event.preventDefault();
-    setSaving(true);
-    const form=new FormData(event.currentTarget);
-    const report={
-      district:String(form.get('district')||''),
-      observedSigns:String(form.get('observedSigns')||'').trim(),
-      animalId:String(form.get('animalId')||''),
-      reportDate:String(form.get('reportDate')||'')
-    };
-    try{
-      const saved=await createOutbreakReport(report);
-      setReports(previous=>[saved,...previous]);
-      setShowReportForm(false);
-      toast.success(t('Report submitted for veterinary review'));
-    }catch(error){
-      console.error('Could not submit outbreak report:',error);
-      toast.error(error.response?.data?.message||t('Could not submit report'));
-    }finally{setSaving(false)}
-  }
-  return <>
-    <PageHeader title="Disease Outbreak Map" subtitle="User-submitted observations are unverified and are not confirmed outbreak data" actions={<button className="btn primary" onClick={()=>setShowReportForm(true)}>{t('Report Suspected Case')}</button>}/>
-    {showReportForm&&<div className="record-modal-backdrop"><section className="record-modal" role="dialog" aria-modal="true" aria-labelledby="outbreak-modal-title">
-      <div className="record-modal-head"><h2 id="outbreak-modal-title">{t('Report Suspected Case')}</h2><button type="button" className="icon-button" aria-label={t('Close')} onClick={()=>setShowReportForm(false)}><X size={18}/></button></div>
-      <form onSubmit={submitReport}><div className="fields">
-        <label>{t('District')}<select name="district" required defaultValue=""><option value="" disabled>{t('Select district')}</option>{Object.keys(outbreakDistricts).map(district=><option key={district}>{district}</option>)}</select></label>
-        <label>{t('Report date')}<input name="reportDate" type="date" defaultValue={new Date().toISOString().slice(0,10)} required/></label>
-        <label>{t('Animal (optional)')}<select name="animalId" defaultValue=""><option value="">{t('Not linked')}</option>{animals.map(animal=><option key={animal.id} value={animal.id}>{animal.id} — {animal.name}</option>)}</select></label>
-        <label className="full">{t('Observed signs')}<textarea name="observedSigns" maxLength="1000" required placeholder={t('Describe only what was observed; do not enter a diagnosis')}/></label>
-        <p className="full report-disclaimer">{t('Reports are unverified observations. Contact a veterinarian or local animal-health authority to assess suspected outbreaks.')}</p>
-      </div><div className="form-actions"><button type="button" className="btn light" onClick={()=>setShowReportForm(false)}>{t('Cancel')}</button><button type="submit" className="btn primary" disabled={saving}>{saving?t('Submitting...'):t('Submit Unverified Report')}</button></div></form>
-    </section></div>}
-    <div className="outbreak-layout">
-      <Card title="Outbreak reports map"><div className="leaflet-container outbreak-map"><MapContainer center={[10.9,78.5]} zoom={7} scrollWheelZoom><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>{reports.map(report=>{const coordinates=outbreakDistricts[report.district];return coordinates?<Marker key={report._id} position={coordinates} icon={outbreakIcon}><Popup><b>{report.district} · {t('Unverified')}</b><br/>{report.observedSigns}<br/>{new Date(report.reportDate).toLocaleDateString()}</Popup></Marker>:null})}</MapContainer></div><p className="privacy-note">{t('Map markers represent reported districts only; they do not indicate confirmed cases or disease prevalence.')}</p></Card>
-      <Card title="Recent reports">{reports.length?<div className="outbreak-report-list">{reports.map(report=><article className="report-item" key={report._id}><div><b>{report.district}</b><span className="unverified-badge">{t('Unverified')}</span></div><p>{report.observedSigns}</p><small>{new Date(report.reportDate).toLocaleDateString()}{report.animalId?` · ${report.animalId}`:''}</small></article>)}</div>:<div className="empty-state"><MapPin size={32}/><p>{t('No reports submitted. Map markers appear for reported districts.')}</p></div>}</Card>
-    </div>
-  </>
-}
-
 const overpassEndpoints=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
 const googleVetSearch=place=>`veterinary clinic near ${place}`;
 const googleMapsEmbedUrl=place=>`https://www.google.com/maps?q=${encodeURIComponent(googleVetSearch(place))}&z=13&output=embed`;
@@ -1203,7 +1135,7 @@ function Veterinary(){
   return <><PageHeader title="Veterinary Finder" subtitle="Search by address or allow location access to find nearby clinics"/>
     <Card title="Your search location"><form className="location-search" onSubmit={searchAddress}><input value={query} onChange={event=>setQuery(event.target.value)} placeholder={t('Enter address or place')} aria-label={t('Enter address or place')}/><button className="btn primary" disabled={busy}>{busy?t('Searching...'):t('Find nearest doctors')}</button><button type="button" className="btn light" onClick={useMyLocation} disabled={busy}>{t('Use My Location')}</button></form>{error&&<p className="inline-error">{t(error)}</p>}{note&&<p className="privacy-note">{t(note)}</p>}<p className="privacy-note">{t('Your precise location is used only after you search or grant permission. Clinic listings come from OpenStreetMap and may be incomplete; call to verify before travelling.')}</p></Card>
     <div className="vet-layout"><Card title="Nearby veterinary clinics">{clinics.length?<div className="clinic-list">{clinics.map(clinic=><article className="clinic-result" key={clinic.id}><div className="clinic-pin"><Stethoscope size={16}/></div><div><h3>{clinic.name}</h3><p>{clinic.distanceKm.toFixed(1)} km from {origin?.label||googlePlace}</p><small>{clinic.tags['addr:street']||clinic.tags['addr:city']||'Address not listed by OpenStreetMap'}</small><div className="clinic-links"><a href={`tel:${clinic.tags.phone||clinic.tags['contact:phone']||''}`} onClick={event=>{if(!clinic.tags.phone&&!clinic.tags['contact:phone']){event.preventDefault();toast.error('Phone number is not listed')}}}>Call</a><a href={directionsUrl(clinic)} target="_blank" rel="noreferrer">Directions</a></div></div></article>)}{googleButton}</div>:<div className="empty-state"><Stethoscope size={32}/><p>{t('Veterinary clinics near')} <b>{googlePlace}</b> {t('are shown on the Google map.')}</p>{googleButton}</div>}</Card>
-      <Card title="Map"><div className="leaflet-container"><iframe key={googlePlace} title={`${t('Veterinary clinics near')} ${googlePlace}`} src={googleMapsEmbedUrl(googlePlace)} width="100%" height="100%" style={{border:0}} loading="lazy" referrerPolicy="no-referrer-when-downgrade" allowFullScreen/></div></Card>
+      <Card title="Map"><div className="vet-map"><iframe key={googlePlace} title={`${t('Veterinary clinics near')} ${googlePlace}`} src={googleMapsEmbedUrl(googlePlace)} width="100%" height="100%" style={{border:0}} loading="lazy" referrerPolicy="no-referrer-when-downgrade" allowFullScreen/></div></Card>
     </div>
   </>
 }
@@ -1307,6 +1239,7 @@ function FloatingChat(){
   const addLivestockClickedRef=useRef(false);
   const livestockSubmittedRef=useRef(false);
   const retryCountRef=useRef(0);
+  const audioRef=useRef(null);
 
   languageRef.current=language;
   localeRef.current=locale;
@@ -1318,6 +1251,22 @@ function FloatingChat(){
   function localizeText(ta,hi,en){
     const lang=languageRef.current;
     return lang==='Tamil'?ta:lang==='Hindi'?hi:en;
+  }
+  function stopServerAudio(){
+    const audio=audioRef.current;
+    if(!audio)return;
+    audioRef.current=null;
+    audio.onplay=null;audio.onended=null;audio.onerror=null;
+    try{audio.pause()}catch{/* already stopped */}
+    if(audio.src)URL.revokeObjectURL(audio.src);
+  }
+  function pauseSpeech(){
+    if(audioRef.current)audioRef.current.pause();
+    else window.speechSynthesis?.pause();
+  }
+  function resumeSpeech(){
+    if(audioRef.current)audioRef.current.play().catch(()=>{});
+    else window.speechSynthesis?.resume();
   }
   function clearTimers(){
     if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
@@ -1374,6 +1323,7 @@ function FloatingChat(){
         window.speechSynthesis.removeEventListener?.('voiceschanged',refreshVoices);
         try{recognitionRef.current?.abort()}catch(error){}
         window.speechSynthesis.cancel();
+        stopServerAudio();
       };
     }
     return ()=>{
@@ -1381,6 +1331,7 @@ function FloatingChat(){
       clearTimers();
       abortControllerRef.current?.abort();
       try{recognitionRef.current?.abort()}catch(error){}
+      stopServerAudio();
     };
   },[]);
 
@@ -1402,6 +1353,7 @@ function FloatingChat(){
     if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
     if(restartTimerRef.current){window.clearTimeout(restartTimerRef.current);restartTimerRef.current=null}
     window.speechSynthesis?.cancel();
+    stopServerAudio();
     if(recognitionRef.current){
       const old=recognitionRef.current;
       recognitionRef.current=null;
@@ -1457,34 +1409,21 @@ function FloatingChat(){
     utteranceIdRef.current+=1;
     const myId=utteranceIdRef.current;
 
+    stopServerAudio();
     if(typeof window==='undefined'||!('speechSynthesis' in window)){
-      updateVoiceAvailabilityWarning(localeRef.current);
-      processingRef.current=false;
-      setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
-      scheduleListenAfterSpeech(450);
+      playServerSpeech(cleanText,myId);
       return;
     }
 
     const voices=getAvailableVoices();
     const matchedVoice=pickMatchingVoice(voices,localeRef.current);
-    if(!matchedVoice){
-      // Do NOT silently fall back to an English voice for Tamil/Hindi script.
-      const warnLocale=localeRef.current;
-      if(warnLocale.startsWith('ta')||warnLocale.startsWith('hi')||voicesLoadedRef.current){
-        setVoiceWarning(localizeText(
-          `இந்த உலாவியில் தமிழ் குரல் (${warnLocale}) கிடைக்கவில்லை. தவறான மொழி குரல் தவிர்க்கப்பட்டு, பதில் திரையில் காட்டப்பட்டுள்ளது.`,
-          `इस ब्राउज़र में हिंदी आवाज़ (${warnLocale}) उपलब्ध नहीं है। गलत भाषा की आवाज़ से बचने के लिए उत्तर स्क्रीन पर दिखाया गया है।`,
-          `No ${warnLocale} speech voice is available in this browser. The response is displayed on screen instead.`
-        ));
-        speakingRef.current=false;
-        processingRef.current=false;
-        setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
-        scheduleListenAfterSpeech(650);
-        return;
-      }
-    }else{
-      setVoiceWarning('');
+    if(!matchedVoice&&(localeRef.current.startsWith('ta')||localeRef.current.startsWith('hi')||voicesLoadedRef.current)){
+      // The browser has no voice for this language (common for Tamil/Hindi on Windows/Chrome).
+      // Never read Tamil/Hindi script with an English voice: fetch real audio from the server instead.
+      playServerSpeech(cleanText,myId);
+      return;
     }
+    setVoiceWarning('');
 
     try{window.speechSynthesis.cancel()}catch(error){}
     speakingRef.current=true;
@@ -1525,10 +1464,42 @@ function FloatingChat(){
       finishSpeechTurn(myId);
     }
   }
+  async function playServerSpeech(cleanText,myId){
+    const lang=localeRef.current.slice(0,2);
+    const showOnScreenOnly=()=>{
+      if(!mountedRef.current||utteranceIdRef.current!==myId)return;
+      setVoiceWarning(localizeText(
+        'தமிழ் குரல் இப்போது கிடைக்கவில்லை. பதில் திரையில் காட்டப்பட்டுள்ளது.',
+        'हिंदी आवाज़ अभी उपलब्ध नहीं है। उत्तर स्क्रीन पर दिखाया गया है।',
+        'Voice output is unavailable right now. The response is shown on screen.'
+      ));
+      finishSpeechTurn(myId);
+    };
+    speakingRef.current=true;
+    try{
+      const blob=await getSpeechAudio(cleanText,lang);
+      if(!mountedRef.current||utteranceIdRef.current!==myId)return; // a newer reply or a stop replaced this one
+      const audio=new Audio(URL.createObjectURL(blob));
+      audioRef.current=audio;
+      audio.onplay=()=>{
+        if(!mountedRef.current||utteranceIdRef.current!==myId)return;
+        setVoiceWarning('');
+        setState(workflowRef.current||waitingRef.current?'SPEAKING_INSTRUCTION':'SPEAKING');
+      };
+      audio.onended=()=>{stopServerAudio();finishSpeechTurn(myId)};
+      audio.onerror=()=>{stopServerAudio();showOnScreenOnly()};
+      await audio.play();
+    }catch(error){
+      console.error('Could not play assistant speech:',error);
+      stopServerAudio();
+      showOnScreenOnly();
+    }
+  }
   function cancelSpeechOnly(){
     utteranceIdRef.current+=1;
     speakingRef.current=false;
     if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    stopServerAudio();
     try{window.speechSynthesis?.cancel()}catch(error){}
   }
   function stopAll(){
@@ -2155,8 +2126,8 @@ function FloatingChat(){
         {responseText&&<div className="voice-response"><small>{t('Assistant')}</small><p>{responseText}</p></div>}
         <div className="voice-controls">
           <button type="button" className={isListening?'active':''} onClick={()=>isListening?stopAll():(cancelSpeechOnly(),processingRef.current=false,startListening(false))}>{isListening?<MicOff size={15}/>:<Mic size={15}/>} {isListening?(language==='Tamil'?'நிறுத்து':language==='Hindi'?'रोकें':'Stop listening'):(language==='Tamil'?'கேளுங்கள்':language==='Hindi'?'सुनें':'Listen')}</button>
-          <button type="button" onClick={()=>window.speechSynthesis?.pause()}><Pause size={15}/> {t('Pause')}</button>
-          <button type="button" onClick={()=>window.speechSynthesis?.resume()}><Volume2 size={15}/> {t('Continue')}</button>
+          <button type="button" onClick={pauseSpeech}><Pause size={15}/> {t('Pause')}</button>
+          <button type="button" onClick={resumeSpeech}><Volume2 size={15}/> {t('Continue')}</button>
           <button type="button" onClick={stopAll}><Square size={13}/> {t('Stop')}</button>
         </div>
         <label className="continuous-toggle"><input type="checkbox" checked={continuous} onChange={event=>{setContinuous(event.target.checked);continuousRef.current=event.target.checked}}/>{language==='Tamil'?'தொடர்ந்து கேள்':language==='Hindi'?'लगातार सुनें':'Keep listening continuously'}</label>
@@ -2372,7 +2343,7 @@ export default function App(){
       <Route path="/fertility" element={<GenericModule title="Fertility Management" subtitle="Reproductive records and checkups" type="fertility"/>}/>
       <Route path="/nutrition" element={<GenericModule title="Nutrition Monitoring" subtitle="Feed, water and weight records" type="nutrition"/>}/>
       <Route path="/vaccination" element={<GenericModule title="Vaccination Tracker" subtitle="Veterinarian-provided schedules" type="vaccination"/>}/>
-      <Route path="/outbreak-map" element={<MapPage/>}/><Route path="/veterinary" element={<Veterinary/>}/>
+      <Route path="/veterinary" element={<Veterinary/>}/>
       <Route path="/ai-assistant" element={<Chat/>}/><Route path="/analytics" element={<Analytics/>}/>
       <Route path="/reports" element={<Reports/>}/>
       <Route path="/sensors" element={<Sensors/>}/>

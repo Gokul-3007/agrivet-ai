@@ -89,16 +89,5 @@
   "fertility": [],
   "nutrition": [],
   "vaccination": [],
-  "outbreaks": [
-    {
-      "_id": "outbreak-1796439735407-oao5tc",
-      "district": "Madurai",
-      "observedSigns": "reduced food intake",
-      "animalId": "AV-3784",
-      "reportDate": "2026-12-05T00:00:00.000Z",
-      "status": "Unverified",
-      "createdAt": "2026-12-05T03:02:15.407Z"
-    }
-  ],
   "supportTickets": []
 }
