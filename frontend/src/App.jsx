@@ -1114,6 +1114,8 @@ function MapPage(){
   </>
 }
 
+const overpassEndpoints=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+
 function Veterinary(){
   const {t}=useLanguage();
   const [query,setQuery]=useState('Coimbatore, Tamil Nadu');
@@ -1122,48 +1124,67 @@ function Veterinary(){
   const [clinics,setClinics]=useState([]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const [locationResolved,setLocationResolved]=useState(false);
-  const mapUrl=(lat,lon)=>`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${center[0]}%2C${center[1]}%3B${lat}%2C${lon}`;
-  async function searchNearby(latitude,longitude,place){
-    setBusy(true);setError('');setCenter([latitude,longitude]);setAddress(place);setLocationResolved(true);
+  const [googlePlace,setGooglePlace]=useState('Coimbatore, Tamil Nadu');
+  const googleSearchUrl=`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`veterinary clinic near ${googlePlace}`)}`;
+  const mapUrl=(lat,lon)=>`https://www.google.com/maps/dir/?api=1&origin=${center[0]},${center[1]}&destination=${lat},${lon}&travelmode=driving`;
+  async function searchNearby(latitude,longitude,place,googleLabel){
+    setBusy(true);setError('');setCenter([latitude,longitude]);setAddress(place);setGooglePlace(googleLabel||`${latitude.toFixed(5)},${longitude.toFixed(5)}`);
     try{
-      const body=`[out:json][timeout:15];(node["amenity"="veterinary"](around:15000,${latitude},${longitude});way["amenity"="veterinary"](around:15000,${latitude},${longitude});relation["amenity"="veterinary"](around:15000,${latitude},${longitude}););out center tags;`;
-      const response=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',headers:{'Content-Type':'text/plain'},body});
-      if(!response.ok)throw new Error('The OpenStreetMap clinic directory is temporarily unavailable');
-      const data=await response.json();
+      const query=`[out:json][timeout:20];nwr["amenity"="veterinary"](around:25000,${latitude},${longitude});out center tags;`;
+      let data=null;
+      for(const endpoint of overpassEndpoints){
+        try{
+          const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`data=${encodeURIComponent(query)}`});
+          if(!response.ok)continue;
+          data=await response.json();
+          break;
+        }catch{/* try the next mirror */}
+      }
+      if(!data)throw new Error('The OpenStreetMap clinic directory is temporarily unavailable');
       const found=(data.elements||[]).map(item=>({
         id:item.id,name:item.tags?.name||item.tags?.['name:en']||'Veterinary clinic (name not listed)',
         lat:item.lat||item.center?.lat,lon:item.lon||item.center?.lon,tags:item.tags||{}
       })).filter(item=>Number.isFinite(item.lat)&&Number.isFinite(item.lon)).map(item=>({...item,distanceKm:distanceKm(latitude,longitude,item.lat,item.lon)})).sort((a,b)=>a.distanceKm-b.distanceKm).slice(0,12);
       setClinics(found);
-      if(!found.length)setError('No veterinary clinics were found within 15 km. Try a nearby town or a different address.');
-    }catch(err){setClinics([]);setError(`${err.message}. The map still shows the location you selected.`)}
+      if(!found.length)setError('OpenStreetMap lists no veterinary clinics within 25 km. Use the Google Maps search below for this location.');
+    }catch(err){setClinics([]);setError(`${err.message}. Use the Google Maps search below for this location.`)}
     finally{setBusy(false)}
   }
   async function searchAddress(event){
     event.preventDefault();if(!query.trim())return;
     setBusy(true);setError('');
     try{
-      const response=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query.trim())}`,{headers:{'Accept-Language':'en'}});
+      const response=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(query.trim())}`,{headers:{'Accept-Language':'en'}});
       if(!response.ok)throw new Error('Could not search that address right now');
-      const result=(await response.json())[0];
+      const results=await response.json();
+      // Prefer the actual town/locality over district or county boundaries, whose centroid can be far from the town.
+      const result=results.find(item=>item.place_rank>=13)||results[0];
       if(!result)throw new Error('Address not found. Try a more specific place or postal code.');
-      await searchNearby(Number(result.lat),Number(result.lon),result.display_name);
+      await searchNearby(Number(result.lat),Number(result.lon),result.display_name,query.trim());
     }catch(err){setError(err.message);setBusy(false)}
   }
   function useMyLocation(){
     if(!navigator.geolocation){setError('Location access is not available in this browser. Enter an address instead.');return}
+    setBusy(true);setError('');
     navigator.geolocation.getCurrentPosition(
-      position=>searchNearby(position.coords.latitude,position.coords.longitude,'Your current location'),
-      error=>setError(error.code===1?'Location permission was denied. Enter an address to continue.':'Could not access your location. Enter an address to continue.'),
+      async position=>{
+        const {latitude,longitude}=position.coords;
+        let place='Your current location';
+        try{
+          const response=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&lat=${latitude}&lon=${longitude}`,{headers:{'Accept-Language':'en'}});
+          if(response.ok){const result=await response.json();if(result?.display_name){place=result.display_name;setQuery(result.display_name)}}
+        }catch{/* keep the generic label */}
+        await searchNearby(latitude,longitude,place);
+      },
+      error=>{setBusy(false);setError(error.code===1?'Location permission was denied. Enter an address to continue.':'Could not access your location. Enter an address to continue.')},
       {enableHighAccuracy:true,timeout:12000,maximumAge:60000}
     );
   }
   const locationIcon=L.divIcon({className:'location-marker',html:'<span></span>',iconSize:[20,20],iconAnchor:[10,10]});
   const clinicIcon=L.divIcon({className:'clinic-marker',html:'<span>+</span>',iconSize:[24,24],iconAnchor:[12,12]});
   return <><PageHeader title="Veterinary Finder" subtitle="Search by address or allow location access to find nearby clinics"/>
-    <Card title="Your search location"><form className="location-search" onSubmit={searchAddress}><input value={query} onChange={event=>setQuery(event.target.value)} placeholder={t('Enter address or place')} aria-label={t('Enter address or place')}/><button className="btn primary" disabled={busy}>{busy?t('Searching...'):t('Find nearest doctors')}</button><button type="button" className="btn light" onClick={useMyLocation}>{t('Use My Location')}</button></form>{error&&<p className="inline-error">{t(error)}</p>}<p className="privacy-note">{t('Your precise location is used only after you search or grant permission. Clinic listings come from OpenStreetMap and may be incomplete; call to verify before travelling.')}</p></Card>
-    <div className="vet-layout"><Card title="Nearby veterinary clinics">{clinics.length?<div className="clinic-list">{clinics.map(clinic=><article className="clinic-result" key={clinic.id}><div className="clinic-pin"><Stethoscope size={16}/></div><div><h3>{clinic.name}</h3><p>{clinic.distanceKm.toFixed(1)} km from {address}</p><small>{clinic.tags['addr:street']||clinic.tags['addr:city']||'Address not listed by OpenStreetMap'}</small><div className="clinic-links"><a href={`tel:${clinic.tags.phone||clinic.tags['contact:phone']||''}`} onClick={event=>{if(!clinic.tags.phone&&!clinic.tags['contact:phone']){event.preventDefault();toast.error('Phone number is not listed')}}}>Call</a><a href={mapUrl(clinic.lat,clinic.lon)} target="_blank" rel="noreferrer">Directions</a></div></div></article>)}</div>:<div className="empty-state"><Stethoscope size={32}/><p>{t('Search an address to find nearby clinics.')}</p>{locationResolved&&<a className="btn light" href={`https://www.google.com/maps/search/veterinary+clinic/@${center[0]},${center[1]},14z`} target="_blank" rel="noreferrer">{t('Search nearby veterinarians in Google Maps')}</a>}</div>}</Card>
+    <Card title="Your search location"><form className="location-search" onSubmit={searchAddress}><input value={query} onChange={event=>setQuery(event.target.value)} placeholder={t('Enter address or place')} aria-label={t('Enter address or place')}/><button className="btn primary" disabled={busy}>{busy?t('Searching...'):t('Find nearest doctors')}</button><button type="button" className="btn light" onClick={useMyLocation} disabled={busy}>{t('Use My Location')}</button></form>{error&&<p className="inline-error">{t(error)}</p>}<p className="privacy-note">{t('Your precise location is used only after you search or grant permission. Clinic listings come from OpenStreetMap and may be incomplete; call to verify before travelling.')}</p></Card>
+    <div className="vet-layout"><Card title="Nearby veterinary clinics">{clinics.length?<div className="clinic-list">{clinics.map(clinic=><article className="clinic-result" key={clinic.id}><div className="clinic-pin"><Stethoscope size={16}/></div><div><h3>{clinic.name}</h3><p>{clinic.distanceKm.toFixed(1)} km from {address}</p><small>{clinic.tags['addr:street']||clinic.tags['addr:city']||'Address not listed by OpenStreetMap'}</small><div className="clinic-links"><a href={`tel:${clinic.tags.phone||clinic.tags['contact:phone']||''}`} onClick={event=>{if(!clinic.tags.phone&&!clinic.tags['contact:phone']){event.preventDefault();toast.error('Phone number is not listed')}}}>Call</a><a href={mapUrl(clinic.lat,clinic.lon)} target="_blank" rel="noreferrer">Directions</a></div></div></article>)}<a className="btn light" href={googleSearchUrl} target="_blank" rel="noreferrer">{t('Search nearby veterinarians in Google Maps')}</a></div>:<div className="empty-state"><Stethoscope size={32}/><p>{t('Search an address to find nearby clinics.')}</p><a className="btn light" href={googleSearchUrl} target="_blank" rel="noreferrer">{t('Search nearby veterinarians in Google Maps')}</a></div>}</Card>
       <Card title="Map"><div className="leaflet-container"><MapContainer center={center} zoom={12} scrollWheelZoom><MapUpdater center={center} zoom={12}/><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><Marker position={center} icon={locationIcon}><Popup>{address}</Popup></Marker>{clinics.map(clinic=><Marker key={clinic.id} position={[clinic.lat,clinic.lon]} icon={clinicIcon}><Popup><b>{clinic.name}</b><br/>{clinic.distanceKm.toFixed(1)} km away</Popup></Marker>)}</MapContainer></div></Card>
     </div>
   </>
