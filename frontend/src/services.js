@@ -47,6 +47,11 @@ export async function deleteAnimal(animalId) {
   return data;
 }
 
+export async function translateTexts(language, texts) {
+  const { data } = await api.post('/translate', { language, texts }, { timeout: 60000 });
+  return data.data;
+}
+
 export async function getSpeechAudio(text, lang) {
   const { data } = await api.post('/tts', { text, lang }, { responseType: 'blob', timeout: 30000 });
   return data;

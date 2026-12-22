@@ -241,6 +241,38 @@ function splitTextForSpeech(text,maxLength=180){
   if(current)chunks.push(current);
   return chunks;
 }
+// Translates free text (e.g. an English AI assessment) for reports downloaded in Tamil or Hindi.
+const TRANSLATION_LANGUAGES={Tamil:'Tamil (தமிழ்)',Hindi:'Hindi (हिन्दी)'};
+app.post('/api/translate',async(req,res)=>{
+  const language=String(req.body?.language||'');
+  const texts=Array.isArray(req.body?.texts)?req.body.texts.map(text=>String(text??'')):null;
+  if(!TRANSLATION_LANGUAGES[language])return res.status(400).json({success:false,message:'Unsupported language'});
+  if(!texts||!texts.length||texts.length>80)return res.status(400).json({success:false,message:'Provide between 1 and 80 texts'});
+  if(texts.reduce((sum,text)=>sum+text.length,0)>12000)return res.status(413).json({success:false,message:'Text is too long to translate'});
+  const key=process.env.GROQ_API_KEY;const groqModel=process.env.GROQ_MODEL;
+  if(!key||!groqModel)return res.status(503).json({success:false,message:'Translation is not configured on the server'});
+  try{
+    const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+      method:'POST',
+      headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},
+      body:JSON.stringify({model:groqModel,temperature:0,response_format:{type:'json_object'},messages:[
+        {role:'system',content:`You translate livestock health report text from English into ${TRANSLATION_LANGUAGES[language]} for farmers. Use simple, natural wording in the native script. Keep numbers, units (°C, kg, L, BPM), animal IDs, dates and medicine or vaccine names unchanged. Do not add, remove or soften any medical meaning or warnings. Reply only with JSON: {"translations":[...]} containing exactly one translated string per input string, in the same order.`},
+        {role:'user',content:JSON.stringify({texts})}
+      ]}),
+      signal:AbortSignal.timeout(45000)
+    });
+    if(!response.ok)throw new Error(`Groq returned ${response.status}`);
+    const payload=await response.json();
+    const parsed=JSON.parse(payload?.choices?.[0]?.message?.content||'{}');
+    const translations=Array.isArray(parsed.translations)?parsed.translations.map(String):[];
+    if(translations.length!==texts.length)throw new Error('Translation count mismatch');
+    res.json({success:true,data:translations});
+  }catch(error){
+    console.error('Report translation failed:',error.message);
+    res.status(502).json({success:false,message:'Translation is temporarily unavailable'});
+  }
+});
+
 app.post('/api/tts',async(req,res)=>{
   const lang=String(req.body?.lang||'').slice(0,2).toLowerCase();
   const text=String(req.body?.text||'').replace(/\s+/g,' ').trim();
