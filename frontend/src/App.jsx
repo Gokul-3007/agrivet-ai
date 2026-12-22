@@ -1,11 +1,11 @@
-import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import {
   Activity, Bell, ChevronDown, CircleHelp, Contact as ContactIcon, HeartPulse,
   LayoutDashboard, Leaf, MapPin, Menu, MessageCircle, PawPrint, Plus, Search, Trash2,
   Settings as SettingsIcon, ShieldPlus, Stethoscope, Syringe, X, BarChart3,
-  FileText, Cpu, LogOut
+  FileText, Cpu, LogOut, Mic, MicOff, Pause, Square, Volume2
 } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
@@ -13,7 +13,7 @@ import L from 'leaflet';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import 'leaflet/dist/leaflet.css';
-import { assessAnimal, createAnimal, createAccount, createContactMessage, createModuleRecord, createOutbreakReport, createSupportTicket, deleteAnimal as deleteAnimalRequest, getAnimals, getModuleRecords, getOutbreakReports, getProjectSettings, getSupportTickets, googleLogin as googleLoginRequest, login as loginRequest, saveAssessment, saveProjectSettings, sendChat } from './services';
+import { assessAnimal, createAnimal, createAccount, createContactMessage, createModuleRecord, createOutbreakReport, createSupportTicket, deleteAnimal as deleteAnimalRequest, getAnimals, getModuleRecords, getOutbreakReports, getProjectSettings, getSupportTickets, googleLogin as googleLoginRequest, login as loginRequest, saveAssessment, saveProjectSettings, sendChat, sendVoiceGuide } from './services';
 import './App.css';
 
 const demoAnimals = [];
@@ -507,10 +507,31 @@ function Header({setMenu}) {
       <select aria-label="Language" className="language-select" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select>
       <button className="icon-button" onClick={()=>navigate('/notifications')}><Bell size={17}/>{notificationCount>0&&<i>{notificationCount>99?'99+':notificationCount}</i>}</button>
       <button className="icon-button" aria-label={t('Support')} onClick={()=>navigate('/support')}><CircleHelp size={17}/></button>
-      <button className="profile" onClick={()=>navigate('/settings')} title={t('Settings')} aria-label={t('Open settings')}><div className="profile-avatar">{profilePicture&&!profileImageFailed?<img src={profilePicture} alt="" onError={()=>setProfileImageFailed(true)}/>:profileInitials}</div><ChevronDown size={13}/></button>
+      <button data-voice-guide="profile-menu" className="profile" onClick={()=>navigate('/settings')} title={t('Settings')} aria-label={t('Open settings')}><div className="profile-avatar">{profilePicture&&!profileImageFailed?<img src={profilePicture} alt="" onError={()=>setProfileImageFailed(true)}/>:profileInitials}</div><ChevronDown size={13}/></button>
     </div>
   </header>;
 }
+
+const sidebarGuideTargets={
+  '/':'dashboard',
+  '/livestock':'livestock-menu',
+  '/livestock/add':'add-livestock-menu',
+  '/ai-detection':'ai-detection',
+  '/health-monitoring':'health-monitoring',
+  '/fertility':'fertility',
+  '/nutrition':'nutrition',
+  '/vaccination':'vaccination',
+  '/outbreak-map':'outbreak-map',
+  '/veterinary':'veterinary',
+  '/ai-assistant':'ai-assistant',
+  '/analytics':'analytics',
+  '/reports':'reports',
+  '/sensors':'sensors',
+  '/notifications':'notifications',
+  '/settings':'settings',
+  '/contact':'contact',
+  '/support':'support'
+};
 
 function Sidebar({open,setOpen}) {
   const {t}=useLanguage();
@@ -519,7 +540,10 @@ function Sidebar({open,setOpen}) {
     <button className="drawer-close" onClick={()=>setOpen(false)}><X size={18}/></button>
     <div className="sidebar-label">{t('LIVESTOCK MANAGEMENT')}</div>
     <nav>
-      {nav.map(([to,label,Icon])=><NavLink key={to} to={to} end={to==='/'} onClick={()=>setOpen(false)}><Icon size={16}/><span>{t(label)}</span></NavLink>)}
+      {nav.map(([to,label,Icon])=>{
+        const guideTarget=sidebarGuideTargets[to]||to.replace(/^\//,'');
+        return <NavLink key={to} data-voice-guide={guideTarget} to={to} end={to==='/'} onClick={()=>setOpen(false)}><Icon size={16}/><span>{t(label)}</span></NavLink>
+      })}
     </nav>
     <button className="logout" onClick={()=>{clearAuth();toast.success(t('Signed out securely'));navigate('/login')}}><LogOut size={16}/>{t('Logout')}</button>
   </aside>;
@@ -527,6 +551,11 @@ function Sidebar({open,setOpen}) {
 
 function Layout(){
   const [menu,setMenu]=useState(false);
+  useEffect(()=>{
+    const openMenu=()=>setMenu(true);
+    window.addEventListener('agrivet-open-sidebar',openMenu);
+    return ()=>window.removeEventListener('agrivet-open-sidebar',openMenu);
+  },[]);
   return <div className="app-shell">
     <Header setMenu={setMenu}/><Sidebar open={menu} setOpen={setMenu}/>
     {menu&&<button aria-label="Close menu" className="backdrop" onClick={()=>setMenu(false)}/>}
@@ -604,7 +633,7 @@ function Dashboard(){
   const vaccinationDue=(records?.vaccination||[]).filter(record=>record.fields?.nextDueDate&&String(record.fields.nextDueDate).slice(0,10)>=today).length;
   const vaccinationOverdue=(records?.vaccination||[]).filter(record=>record.fields?.nextDueDate&&String(record.fields.nextDueDate).slice(0,10)<today).length;
   return <>
-    <PageHeader title="Dashboard" subtitle={new Date().toLocaleDateString(language==='Tamil'?'ta-IN':language==='Hindi'?'hi-IN':'en-IN')} actions={<button className="btn primary" onClick={async()=>{try{const rows=await getAnimals();setAnimals(rows.map(apiAnimal));setUpdatedAt(new Date());toast.success(t('Dashboard refreshed'))}catch(error){toast.error(error.response?.data?.message||t('Could not refresh dashboard'))}}}>{t('Refresh')}</button>}/>
+    <PageHeader title="Dashboard" subtitle={new Date().toLocaleDateString(language==='Tamil'?'ta-IN':language==='Hindi'?'hi-IN':'en-IN')} actions={<button data-voice-guide="dashboard-refresh" className="btn primary" onClick={async()=>{try{const rows=await getAnimals();setAnimals(rows.map(apiAnimal));setUpdatedAt(new Date());toast.success(t('Dashboard refreshed'))}catch(error){toast.error(error.response?.data?.message||t('Could not refresh dashboard'))}}}>{t('Refresh')}</button>}/>
     <div className="filter-row">
       <label>{t('Farm')}<select value={farm} onChange={event=>setFarm(event.target.value)}><option value="All farms">{t('All farms')}</option>{farms.map(name=><option key={name}>{name}</option>)}</select></label>
       <label>{t('Animal type')}<select value={species} onChange={event=>setSpecies(event.target.value)}><option value="All animals">{t('All animals')}</option>{speciesList.map(name=><option key={name} value={name}>{t(name)}</option>)}</select></label>
@@ -650,10 +679,10 @@ function Livestock(){
     }finally{setDeletingId('')}
   }
   return <>
-    <PageHeader title="My Livestock" subtitle="Manage and monitor your registered animals" actions={<button className="btn primary" onClick={()=>navigate('/livestock/add')}><Plus size={16}/> {t('Add Livestock')}</button>}/>
+    <PageHeader title="My Livestock" subtitle="Manage and monitor your registered animals" actions={<button data-voice-guide="add-livestock" className="btn primary" onClick={()=>navigate('/livestock/add')}><Plus size={16}/> {t('Add Livestock')}</button>}/>
     <div className="stat-row"><StatCard title="Total Livestock" value={animals.length} detail="All registered animals" icon={PawPrint}/><StatCard title="Healthy" value={healthyCount} detail="Normal health status" tone="green" icon={HeartPulse}/><StatCard title="Under Observation" value={observedCount} detail="Requires monitoring" tone="amber" icon={Activity}/><StatCard title="High Risk" value={highRiskCount} detail="Veterinary review" tone="red" icon={ShieldPlus}/></div>
-    <Card title=""><div className="toolbar"><label className="global-search"><Search size={15}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder={t('Search name or Animal ID')}/></label><select value={species} onChange={event=>setSpecies(event.target.value)}><option value="All species">{t('All species')}</option>{[...new Set(animals.map(a=>a.species))].map(item=><option key={item} value={item}>{t(item)}</option>)}</select><select value={breed} onChange={event=>setBreed(event.target.value)}><option value="All breeds">{t('All breeds')}</option>{[...new Set(animals.map(a=>a.breed).filter(Boolean))].map(item=><option key={item}>{item}</option>)}</select><select value={risk} onChange={event=>setRisk(event.target.value)}><option value="All risks">{t('All risks')}</option><option value="Healthy">{t('Healthy')}</option><option value="Moderate">{t('Moderate')}</option><option value="Critical">{t('Critical')}</option></select><div className="view-toggle"><button className={view==='table'?'active':''} onClick={()=>setView('table')}>{t('Table')}</button><button className={view==='grid'?'active':''} onClick={()=>setView('grid')}>{t('Grid')}</button></div></div>
-      {view==='table'?<div className="table-wrap"><table><thead><tr><th>{t('Animal ID')}</th><th>{t('Photograph')}</th><th>{t('Animal Name')}</th><th>{t('Species')}</th><th>{t('Breed')}</th><th>{t('Age')}</th><th>{t('Health Status')}</th><th>{t('Vaccination')}</th><th>{t('Actions')}</th></tr></thead><tbody>{filtered.map(a=><tr key={a.id}><td>{a.id}</td><td><div className="animal-photo">{a.photo}</div></td><td><b>{a.name}</b></td><td>{t(a.species)}</td><td>{a.breed}</td><td>{a.age}</td><td><RiskBadge risk={a.risk}/></td><td><span className="badge healthy"><i/> {t('Up to date')}</span></td><td><button className="text-action" onClick={()=>navigate(`/livestock/${a.id}`)}>{t('View')}</button><button type="button" className="text-action danger-action" disabled={deletingId===a.id} onClick={()=>removeAnimal(a)}>{t(deletingId===a.id?'Deleting...':'Delete')}</button></td></tr>)}</tbody></table></div>:<div className="animal-grid">{filtered.map(a=><article className="animal-card" key={a.id}><div className="animal-photo large">{a.photo}</div><h3>{a.name}</h3><span>{a.id} · {t(a.species)}</span><RiskBadge risk={a.risk}/><button className="btn light" onClick={()=>navigate(`/livestock/${a.id}`)}>{t('View Profile')}</button><button type="button" className="btn light danger-action" disabled={deletingId===a.id} onClick={()=>removeAnimal(a)}><Trash2 size={13}/>{t(deletingId===a.id?'Deleting...':'Delete')}</button></article>)}</div>}
+    <Card title=""><div className="toolbar"><label className="global-search" data-voice-guide="livestock-search"><Search size={15}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder={t('Search name or Animal ID')}/></label><select value={species} onChange={event=>setSpecies(event.target.value)}><option value="All species">{t('All species')}</option>{[...new Set(animals.map(a=>a.species))].map(item=><option key={item} value={item}>{t(item)}</option>)}</select><select value={breed} onChange={event=>setBreed(event.target.value)}><option value="All breeds">{t('All breeds')}</option>{[...new Set(animals.map(a=>a.breed).filter(Boolean))].map(item=><option key={item}>{item}</option>)}</select><select value={risk} onChange={event=>setRisk(event.target.value)}><option value="All risks">{t('All risks')}</option><option value="Healthy">{t('Healthy')}</option><option value="Moderate">{t('Moderate')}</option><option value="Critical">{t('Critical')}</option></select><div className="view-toggle"><button className={view==='table'?'active':''} onClick={()=>setView('table')}>{t('Table')}</button><button className={view==='grid'?'active':''} onClick={()=>setView('grid')}>{t('Grid')}</button></div></div>
+      {view==='table'?<div className="table-wrap" data-voice-guide="livestock-table"><table><thead><tr><th>{t('Animal ID')}</th><th>{t('Photograph')}</th><th>{t('Animal Name')}</th><th>{t('Species')}</th><th>{t('Breed')}</th><th>{t('Age')}</th><th>{t('Health Status')}</th><th>{t('Vaccination')}</th><th>{t('Actions')}</th></tr></thead><tbody>{filtered.map(a=><tr key={a.id}><td>{a.id}</td><td><div className="animal-photo">{a.photo}</div></td><td><b>{a.name}</b></td><td>{t(a.species)}</td><td>{a.breed}</td><td>{a.age}</td><td><RiskBadge risk={a.risk}/></td><td><span className="badge healthy"><i/> {t('Up to date')}</span></td><td><button className="text-action" onClick={()=>navigate(`/livestock/${a.id}`)}>{t('View')}</button><button type="button" className="text-action danger-action" disabled={deletingId===a.id} onClick={()=>removeAnimal(a)}>{t(deletingId===a.id?'Deleting...':'Delete')}</button></td></tr>)}</tbody></table></div>:<div className="animal-grid" data-voice-guide="livestock-table">{filtered.map(a=><article className="animal-card" key={a.id}><div className="animal-photo large">{a.photo}</div><h3>{a.name}</h3><span>{a.id} · {t(a.species)}</span><RiskBadge risk={a.risk}/><button className="btn light" onClick={()=>navigate(`/livestock/${a.id}`)}>{t('View Profile')}</button><button type="button" className="btn light danger-action" disabled={deletingId===a.id} onClick={()=>removeAnimal(a)}><Trash2 size={13}/>{t(deletingId===a.id?'Deleting...':'Delete')}</button></article>)}</div>}
     </Card>
   </>
 }
@@ -673,10 +702,10 @@ function AddLivestock(){
     catch(error){toast.error(error.response?.data?.message||'Could not save this animal. Please check the server connection')}
     finally{setSaving(false)}
   }
-  return <><PageHeader title="Add Livestock" subtitle="Register a new animal and initial health information"/><form className="form-grid" onSubmit={submit}>
-    <Card title="Animal Information"><div className="fields"><label>{t('Animal name')}<input name="name" required placeholder="e.g. Lakshmi"/></label><label>{t('Animal ID')}<input value="Generated when saved" readOnly/></label><label>{t('Species')}<select name="species" required>{['Cow','Buffalo','Goat','Sheep','Poultry'].map(item=><option key={item} value={item}>{t(item)}</option>)}</select></label><label>{t('Breed')}<input name="breed" required placeholder={t('Breed')}/></label><label>{t('Gender')}<select name="gender"><option value="Female">{t('Female')}</option><option value="Male">{t('Male')}</option></select></label><label>{t('Age (years)')}<input name="age" type="number" min="0" step="0.1" placeholder={t('Optional if date of birth is known')}/></label><label>{t('Date of birth')}<input name="dateOfBirth" type="date"/></label><label>{t('Weight')} ({settings.weightUnit==='Pounds (lb)'?'lb':'kg'})<input name="weight" type="number" min="0" step="any"/></label><label>{t('Ear tag number')}<input name="earTag"/></label><label>{t('Farm name')}<input name="farm" defaultValue={settings.farmName}/></label><label>{t('Animal group or barn')}<input name="group" placeholder="Dairy group A"/></label></div></Card>
-    <Card title="Initial Health Information"><div className="fields"><label>{t('Body temperature (°C)')}<input name="temperature" type="number" step="0.1"/></label><label>{t('Heart rate (BPM)')}<input name="heartRate" type="number"/></label><label>{t('Current health status')}<select name="healthStatus"><option>Healthy</option><option>Under observation</option><option>High risk</option></select></label><label>{t('Assigned sensor')}<select><option>None</option><option>Sensor AV-18</option></select></label><label className="full">{t('Existing medical conditions')}<textarea name="conditions"/></label><label className="full">{t('Additional notes')}<textarea name="notes"/></label></div></Card>
-    <div className="form-actions"><button type="button" className="btn light" onClick={()=>navigate('/livestock')}>{t('Cancel')}</button><button type="reset" className="btn light">{t('Reset')}</button><button className="btn primary" type="submit" disabled={saving}>{saving?'Saving...':t('Save Livestock')}</button></div>
+  return <><PageHeader title="Add Livestock" subtitle="Register a new animal and initial health information"/><form data-voice-guide="save-form" className="form-grid" onSubmit={submit}>
+    <Card title="Animal Information"><div className="fields"><label>{t('Animal name')}<input data-voice-guide="cow-name" name="name" required placeholder="e.g. Lakshmi"/></label><label>{t('Animal ID')}<input value="Generated when saved" readOnly/></label><label>{t('Species')}<select data-voice-guide="livestock-species" name="species" required>{['Cow','Buffalo','Goat','Sheep','Poultry'].map(item=><option key={item} value={item}>{t(item)}</option>)}</select></label><label>{t('Breed')}<input data-voice-guide="livestock-breed" name="breed" required placeholder={t('Breed')}/></label><label>{t('Gender')}<select name="gender"><option value="Female">{t('Female')}</option><option value="Male">{t('Male')}</option></select></label><label>{t('Age (years)')}<input name="age" type="number" min="0" step="0.1" placeholder={t('Optional if date of birth is known')}/></label><label>{t('Date of birth')}<input name="dateOfBirth" type="date"/></label><label>{t('Weight')} ({settings.weightUnit==='Pounds (lb)'?'lb':'kg'})<input name="weight" type="number" min="0" step="any"/></label><label>{t('Ear tag number')}<input name="earTag"/></label><label>{t('Farm name')}<input name="farm" defaultValue={settings.farmName}/></label><label>{t('Animal group or barn')}<input name="group" placeholder="Dairy group A"/></label></div></Card>
+    <Card title="Initial Health Information"><div className="fields"><label>{t('Body temperature (°C)')}<input name="temperature" type="number" step="0.1"/></label><label>{t('Heart rate (BPM)')}<input name="heartRate" type="number"/></label><label>{t('Current health status')}<select data-voice-guide="livestock-health" name="healthStatus"><option>Healthy</option><option>Under observation</option><option>High risk</option></select></label><label>{t('Assigned sensor')}<select><option>None</option><option>Sensor AV-18</option></select></label><label className="full">{t('Existing medical conditions')}<textarea name="conditions"/></label><label className="full">{t('Additional notes')}<textarea name="notes"/></label></div></Card>
+    <div className="form-actions"><button type="button" className="btn light" onClick={()=>navigate('/livestock')}>{t('Cancel')}</button><button type="reset" className="btn light">{t('Reset')}</button><button data-voice-guide="save-livestock" className="btn primary" type="submit" disabled={saving}>{saving?'Saving...':t('Save Livestock')}</button></div>
   </form></>
 }
 
@@ -1151,13 +1180,952 @@ function MapUpdater({center,zoom}){const map=useMap();useEffect(()=>{map.setView
 function Chat(){
   const {language,t}=useLanguage();const {messages,askChat,busy}=useChat();const [message,setMessage]=useState('');
   async function send(event){event.preventDefault();if(!message.trim()||busy)return;const question=message;setMessage('');await askChat(question)}
-  return <><PageHeader title="AgriVet AI Assistant" subtitle={`${language} · AI answers require the configured service to be available`}/><Card title="Conversation"><div className="chat-box">{messages.map((m,i)=><div key={i} className={`chat-message ${m.role==='assistant'?'bot':'user'}`}><div>{m.content==='Welcome! Ask me about livestock health, feeding, prevention, records, vaccinations, fertility or sensors.'?t(m.content):m.content}</div>{m.offline&&<small className="offline-label">{t('Offline help response')}</small>}</div>)}{busy&&<div className="chat-message bot typing-indicator">{t('AgriVet is preparing an answer…')}</div>}</div><form className="chat-input" onSubmit={send}><input value={message} onChange={event=>setMessage(event.target.value)} placeholder={t('Ask about livestock health...')} aria-label={t('Ask about livestock health...')}/><button className="btn primary" disabled={busy||!message.trim()}>{t('Send')}</button></form></Card></>
+  return <><PageHeader title="AgriVet AI Assistant" subtitle={`${language} · AI answers require the configured service to be available`}/><Card title="Conversation"><div className="chat-box">{messages.map((m,i)=><div key={i} className={`chat-message ${m.role==='assistant'?'bot':'user'}`}><div>{m.content==='Welcome! Ask me about livestock health, feeding, prevention, records, vaccinations, fertility or sensors.'?t(m.content):m.content}</div>{m.offline&&<small className="offline-label">{t('Offline help response')}</small>}</div>)}{busy&&<div className="chat-message bot typing-indicator">{t('AgriVet is preparing an answer…')}</div>}</div><form className="chat-input" onSubmit={send}><input data-voice-guide="ai-assistant-input" value={message} onChange={event=>setMessage(event.target.value)} placeholder={t('Ask about livestock health...')} aria-label={t('Ask about livestock health...')}/><button data-voice-guide="send-ai-message" className="btn primary" disabled={busy||!message.trim()}>{t('Send')}</button></form></Card></>
 }
 
+function getVoiceLocale(language){
+  return language==='Tamil'?'ta-IN':language==='Hindi'?'hi-IN':'en-IN';
+}
+function pickMatchingVoice(voices,locale){
+  if(!Array.isArray(voices)||!voices.length)return null;
+  const target=locale.toLowerCase();
+  const base=target.slice(0,2);
+  return (
+    voices.find(v=>v.lang?.toLowerCase()===target)||
+    voices.find(v=>v.lang?.toLowerCase().replace('_','-')===target)||
+    voices.find(v=>v.lang?.toLowerCase().startsWith(base))||
+    null
+  );
+}
+function getAddLivestockSteps(language){
+  const L=(ta,hi,en)=>language==='Tamil'?ta:language==='Hindi'?hi:en;
+  return [
+    {target:'livestock-menu',action:'click',expectedRoute:'/livestock',text:L('முதலில் “My Livestock” பிரிவைத் திறக்கவும்.','पहले “My Livestock” अनुभाग खोलें।','First, open the My Livestock section.')},
+    {target:'add-livestock',action:'click',expectedRoute:'/livestock/add',text:L('சிறந்தது! இப்போது “Add Livestock” பட்டனை அழுத்துங்கள்.','बहुत अच्छा! अब “Add Livestock” बटन दबाएँ।','Great! Now click Add Livestock.')},
+    {target:'cow-name',action:'input',expectedRoute:'/livestock/add',text:L('இப்போது விலங்கின் பெயரை உள்ளிடுங்கள்.','अब पशु का नाम दर्ज करें।','Now enter the animal’s name.')},
+    {target:'livestock-species',action:'select',expectedRoute:'/livestock/add',text:L('இப்போது விலங்கு இனத்தைத் தேர்ந்தெடுக்கவும்.','अब पशु की प्रजाति चुनें।','Now select the animal species.')},
+    {target:'livestock-breed',action:'input',expectedRoute:'/livestock/add',text:L('இப்போது விலங்கு வகையை (Breed) உள்ளிடுங்கள்.','अब पशु की नस्ल दर्ज करें।','Now enter the animal breed.')},
+    {target:'livestock-health',action:'select',expectedRoute:'/livestock/add',text:L('இப்போது தற்போதைய உடல்நிலையைத் தேர்ந்தெடுக்கவும்.','अब वर्तमान स्वास्थ्य स्थिति चुनें।','Now select the current health status.')},
+    {target:'save-livestock',action:'submit',expectedRoute:'/livestock',text:L('தகவல்கள் சரியாக இருந்தால் “Save Livestock” பட்டனை அழுத்துங்கள்.','जानकारी सही होने पर “Save Livestock” बटन दबाएँ।','If the required information is complete, click Save Livestock.')}
+  ];
+}
+const SIDEBAR_GUIDE_TARGETS=new Set(Object.values(sidebarGuideTargets));
+
 function FloatingChat(){
-  const [open,setOpen]=useState(false);const [text,setText]=useState('');const {messages,askChat,busy}=useChat();const {t}=useLanguage();
-  async function send(event){event.preventDefault();if(!text.trim()||busy)return;const question=text;setText('');await askChat(question)}
-  return <div className="floating-chat">{open&&<div className="floating-panel"><div className="floating-head"><b>{t('AI Assistant')}</b><button onClick={()=>setOpen(false)}><X size={16}/></button></div><div className="floating-messages">{messages.slice(-4).map((message,index)=><div key={`${message.role}-${index}`} className={`chat-message ${message.role==='assistant'?'bot':'user'}`}>{message.content}</div>)}{busy&&<small>...</small>}</div><form className="chat-input" onSubmit={send}><input value={text} onChange={event=>setText(event.target.value)} placeholder={t('Ask about livestock health...')}/><button className="btn primary" disabled={busy||!text.trim()}>{t('Send')}</button></form></div>}<button className="chat-fab" aria-label={t('AI Assistant')} onClick={()=>setOpen(v=>!v)}><MessageCircle size={21}/></button></div>
+  const {language,t}=useLanguage();
+  const navigate=useNavigate();
+  const location=useLocation();
+  const [open,setOpen]=useState(false);
+  const [state,setState]=useState('IDLE');
+  const [isListening,setIsListening]=useState(false);
+  const [recognized,setRecognized]=useState('');
+  const [responseText,setResponseText]=useState('');
+  const [voiceWarning,setVoiceWarning]=useState('');
+  const [continuous,setContinuous]=useState(true);
+  const [spotlight,setSpotlight]=useState(null);
+  const [spotlightRect,setSpotlightRect]=useState(null);
+  const [position,setPosition]=useState(()=>({
+    x:Math.max(12,Math.min(window.innerWidth-60,Number(localStorage.getItem('agrivet-voice-x'))||window.innerWidth-66)),
+    y:Math.max(12,Math.min(window.innerHeight-60,Number(localStorage.getItem('agrivet-voice-y'))||window.innerHeight-66))
+  }));
+
+  const locale=getVoiceLocale(language);
+
+  const languageRef=useRef(language);
+  const localeRef=useRef(locale);
+  const openRef=useRef(open);
+  const continuousRef=useRef(continuous);
+  const stateRef=useRef(state);
+  const pathnameRef=useRef(location.pathname);
+
+  const recognitionRef=useRef(null);
+  const recognizingRef=useRef(false);
+  const startingRef=useRef(false);
+  const speakingRef=useRef(false);
+  const userStoppedRef=useRef(false);
+  const permissionDeniedRef=useRef(false);
+  const voicesLoadedRef=useRef(false);
+  const voicesRef=useRef([]);
+  const lastSpeakEndedAtRef=useRef(0);
+  const utteranceIdRef=useRef(0);
+  const speechWatchdogRef=useRef(null);
+  const restartTimerRef=useRef(null);
+  const inputTimerRef=useRef(null);
+  const spotlightTimerRef=useRef(null);
+  const requestIdRef=useRef(0);
+  const abortControllerRef=useRef(null);
+  const draggedRef=useRef(false);
+  const dragRef=useRef(null);
+  const waitingRef=useRef(false);
+  const historyRef=useRef([]);
+  const mountedRef=useRef(true);
+  const processingRef=useRef(false);
+  const advancingRef=useRef(false);
+  const lastUtteranceRef=useRef({text:'',at:0});
+  const lastSessionResultKeyRef=useRef('');
+  const workflowRef=useRef(null);
+  const completedRef=useRef(false);
+  const livestockMenuClickedRef=useRef(false);
+  const addLivestockClickedRef=useRef(false);
+  const livestockSubmittedRef=useRef(false);
+  const retryCountRef=useRef(0);
+
+  languageRef.current=language;
+  localeRef.current=locale;
+  openRef.current=open;
+  continuousRef.current=continuous;
+  stateRef.current=state;
+  pathnameRef.current=location.pathname;
+
+  function localizeText(ta,hi,en){
+    const lang=languageRef.current;
+    return lang==='Tamil'?ta:lang==='Hindi'?hi:en;
+  }
+  function clearTimers(){
+    if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    if(restartTimerRef.current){window.clearTimeout(restartTimerRef.current);restartTimerRef.current=null}
+    if(inputTimerRef.current){window.clearTimeout(inputTimerRef.current);inputTimerRef.current=null}
+    if(spotlightTimerRef.current){window.clearTimeout(spotlightTimerRef.current);spotlightTimerRef.current=null}
+  }
+  function getAvailableVoices(){
+    if(typeof window==='undefined'||!('speechSynthesis' in window))return [];
+    const list=window.speechSynthesis.getVoices()||[];
+    if(list.length){voicesRef.current=list;voicesLoadedRef.current=true}
+    return voicesRef.current;
+  }
+  function updateVoiceAvailabilityWarning(targetLocale){
+    if(typeof window==='undefined'||!('speechSynthesis' in window)){
+      setVoiceWarning(localizeText(
+        'இந்த உலாவியில் குரல் வெளியீடு ஆதரிக்கப்படவில்லை. பதில்கள் திரையில் காட்டப்படும்.',
+        'इस ब्राउज़र में आवाज़ आउटपुट उपलब्ध नहीं है। उत्तर स्क्रीन पर दिखाए जाएंगे।',
+        'Voice output is not supported in this browser. Responses will appear on screen.'
+      ));
+      return null;
+    }
+    const voices=getAvailableVoices();
+    const matched=pickMatchingVoice(voices,targetLocale);
+    if(!matched&&voicesLoadedRef.current){
+      setVoiceWarning(localizeText(
+        `இந்த உலாவியில் தமிழ் குரல் (${targetLocale}) இல்லை. வேறு மொழியில் பேசாமல், பதில் திரையில் காட்டப்படும்.`,
+        `इस ब्राउज़र में हिंदी आवाज़ (${targetLocale}) उपलब्ध नहीं है। भाषा बदले बिना उत्तर स्क्रीन पर दिखाया जाएगा।`,
+        `No ${targetLocale} voice is installed in this browser. Responses will be shown on screen without switching languages.`
+      ));
+    }else if(matched){
+      setVoiceWarning('');
+    }
+    return matched;
+  }
+
+  useEffect(()=>{
+    mountedRef.current=true;
+    if(typeof window!=='undefined'&&'speechSynthesis' in window){
+      const refreshVoices=()=>{
+        const list=window.speechSynthesis.getVoices()||[];
+        if(list.length){
+          voicesRef.current=list;
+          voicesLoadedRef.current=true;
+          if(openRef.current)updateVoiceAvailabilityWarning(localeRef.current);
+        }
+      };
+      refreshVoices();
+      window.speechSynthesis.addEventListener?.('voiceschanged',refreshVoices);
+      return ()=>{
+        mountedRef.current=false;
+        clearTimers();
+        abortControllerRef.current?.abort();
+        window.speechSynthesis.removeEventListener?.('voiceschanged',refreshVoices);
+        try{recognitionRef.current?.abort()}catch(error){}
+        window.speechSynthesis.cancel();
+      };
+    }
+    return ()=>{
+      mountedRef.current=false;
+      clearTimers();
+      abortControllerRef.current?.abort();
+      try{recognitionRef.current?.abort()}catch(error){}
+    };
+  },[]);
+
+  useEffect(()=>{
+    try{
+      const saved=JSON.parse(sessionStorage.getItem('agrivet-voice-workflow')||'null');
+      if(saved?.workflow==='add-livestock'&&Number.isInteger(saved.step)&&saved.step>=0&&saved.step<=6){
+        workflowRef.current=saved;
+      }else{
+        sessionStorage.removeItem('agrivet-voice-workflow');
+      }
+    }catch(error){}
+  },[]);
+
+  // Sync recognition & TTS strictly when user changes saved language preference
+  useEffect(()=>{
+    utteranceIdRef.current+=1;
+    speakingRef.current=false;
+    if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    if(restartTimerRef.current){window.clearTimeout(restartTimerRef.current);restartTimerRef.current=null}
+    window.speechSynthesis?.cancel();
+    if(recognitionRef.current){
+      const old=recognitionRef.current;
+      recognitionRef.current=null;
+      try{old.onresult=null;old.onend=null;old.onerror=null;old.onstart=null;old.abort()}catch(error){}
+    }
+    recognizingRef.current=false;
+    startingRef.current=false;
+    setIsListening(false);
+    lastSessionResultKeyRef.current='';
+    if(openRef.current){
+      updateVoiceAvailabilityWarning(locale);
+      if(continuousRef.current&&!userStoppedRef.current&&!processingRef.current){
+        restartTimerRef.current=window.setTimeout(()=>startListening(false),250);
+      }
+    }
+  },[language,locale]);
+
+  function clampPosition(x,y){const size=48;return {x:Math.min(Math.max(8,x),window.innerWidth-size-8),y:Math.min(Math.max(8,y),window.innerHeight-size-8)}}
+  function stopRecognitionOnly(){
+    if(restartTimerRef.current){window.clearTimeout(restartTimerRef.current);restartTimerRef.current=null}
+    startingRef.current=false;
+    recognizingRef.current=false;
+    setIsListening(false);
+    if(recognitionRef.current){
+      try{recognitionRef.current.stop()}catch(error){}
+    }
+  }
+  function scheduleListenAfterSpeech(delayMs=450){
+    if(restartTimerRef.current){window.clearTimeout(restartTimerRef.current);restartTimerRef.current=null}
+    if(!mountedRef.current||!continuousRef.current||!openRef.current||userStoppedRef.current||permissionDeniedRef.current)return;
+    restartTimerRef.current=window.setTimeout(()=>{
+      restartTimerRef.current=null;
+      if(mountedRef.current&&continuousRef.current&&openRef.current&&!userStoppedRef.current&&!speakingRef.current&&!processingRef.current){
+        startListening(false);
+      }
+    },delayMs);
+  }
+  function finishSpeechTurn(myUtteranceId){
+    if(!mountedRef.current||utteranceIdRef.current!==myUtteranceId)return;
+    if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    speakingRef.current=false;
+    lastSpeakEndedAtRef.current=Date.now();
+    processingRef.current=false;
+    const isWaiting=Boolean(workflowRef.current||waitingRef.current);
+    setState(isWaiting?'WAITING_FOR_USER_ACTION':completedRef.current?'COMPLETED':'IDLE');
+    scheduleListenAfterSpeech(450);
+  }
+  function speak(text){
+    const cleanText=String(text||'').trim();
+    if(!cleanText)return;
+    stopRecognitionOnly();
+    if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    utteranceIdRef.current+=1;
+    const myId=utteranceIdRef.current;
+
+    if(typeof window==='undefined'||!('speechSynthesis' in window)){
+      updateVoiceAvailabilityWarning(localeRef.current);
+      processingRef.current=false;
+      setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
+      scheduleListenAfterSpeech(450);
+      return;
+    }
+
+    const voices=getAvailableVoices();
+    const matchedVoice=pickMatchingVoice(voices,localeRef.current);
+    if(!matchedVoice){
+      // Do NOT silently fall back to an English voice for Tamil/Hindi script.
+      const warnLocale=localeRef.current;
+      if(warnLocale.startsWith('ta')||warnLocale.startsWith('hi')||voicesLoadedRef.current){
+        setVoiceWarning(localizeText(
+          `இந்த உலாவியில் தமிழ் குரல் (${warnLocale}) கிடைக்கவில்லை. தவறான மொழி குரல் தவிர்க்கப்பட்டு, பதில் திரையில் காட்டப்பட்டுள்ளது.`,
+          `इस ब्राउज़र में हिंदी आवाज़ (${warnLocale}) उपलब्ध नहीं है। गलत भाषा की आवाज़ से बचने के लिए उत्तर स्क्रीन पर दिखाया गया है।`,
+          `No ${warnLocale} speech voice is available in this browser. The response is displayed on screen instead.`
+        ));
+        speakingRef.current=false;
+        processingRef.current=false;
+        setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
+        scheduleListenAfterSpeech(650);
+        return;
+      }
+    }else{
+      setVoiceWarning('');
+    }
+
+    try{window.speechSynthesis.cancel()}catch(error){}
+    speakingRef.current=true;
+    const utterance=new SpeechSynthesisUtterance(cleanText);
+    utterance.lang=matchedVoice?.lang||localeRef.current;
+    if(matchedVoice)utterance.voice=matchedVoice;
+    utterance.rate=0.92;
+    utterance.onstart=()=>{
+      if(!mountedRef.current||utteranceIdRef.current!==myId)return;
+      speakingRef.current=true;
+      setState(workflowRef.current||waitingRef.current?'SPEAKING_INSTRUCTION':'SPEAKING');
+    };
+    utterance.onend=()=>finishSpeechTurn(myId);
+    utterance.onerror=event=>{
+      if(!mountedRef.current||utteranceIdRef.current!==myId)return;
+      if(event?.error==='canceled'||event?.error==='interrupted'){
+        speakingRef.current=false;
+        return;
+      }
+      if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+      speakingRef.current=false;
+      lastSpeakEndedAtRef.current=Date.now();
+      processingRef.current=false;
+      setVoiceWarning(localizeText(
+        `குரல் வெளியீட்டில் பிழை (${event?.error||'unknown'}). பதில் திரையில் காட்டப்பட்டுள்ளது.`,
+        `आवाज़ चलाने में समस्या (${event?.error||'unknown'})। उत्तर स्क्रीन पर दिखाया गया है।`,
+        `Could not play speech output (${event?.error||'unknown'}). The response is shown on screen.`
+      ));
+      setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
+      scheduleListenAfterSpeech(550);
+    };
+    // Watchdog in case a browser never fires onend for a voice
+    const maxMs=Math.max(8000,Math.min(35000,cleanText.length*180));
+    speechWatchdogRef.current=window.setTimeout(()=>finishSpeechTurn(myId),maxMs);
+    try{
+      window.speechSynthesis.speak(utterance);
+    }catch(error){
+      finishSpeechTurn(myId);
+    }
+  }
+  function cancelSpeechOnly(){
+    utteranceIdRef.current+=1;
+    speakingRef.current=false;
+    if(speechWatchdogRef.current){window.clearTimeout(speechWatchdogRef.current);speechWatchdogRef.current=null}
+    try{window.speechSynthesis?.cancel()}catch(error){}
+  }
+  function stopAll(){
+    userStoppedRef.current=true;
+    clearTimers();
+    abortControllerRef.current?.abort();
+    requestIdRef.current+=1;
+    cancelSpeechOnly();
+    stopRecognitionOnly();
+    processingRef.current=false;
+    setState(workflowRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
+  }
+  function closeAssistant(){
+    stopAll();
+    openRef.current=false;
+    setOpen(false);
+    setSpotlight(null);
+    setSpotlightRect(null);
+    setVoiceWarning('');
+    waitingRef.current=false;
+    completedRef.current=false;
+    workflowRef.current=null;
+    livestockMenuClickedRef.current=false;
+    addLivestockClickedRef.current=false;
+    livestockSubmittedRef.current=false;
+    sessionStorage.removeItem('agrivet-voice-workflow');
+  }
+
+  function onDragStart(event){
+    if(event.pointerType==='mouse'&&event.button!==0)return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    dragRef.current={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,x:position.x,y:position.y,moved:false};
+  }
+  function onDragMove(event){
+    if(!dragRef.current||dragRef.current.pointerId!==event.pointerId)return;
+    const dx=event.clientX-dragRef.current.startX,dy=event.clientY-dragRef.current.startY;
+    if(Math.abs(dx)+Math.abs(dy)>6)dragRef.current.moved=true;
+    draggedRef.current=dragRef.current.moved;
+    if(dragRef.current.moved){
+      const next=clampPosition(dragRef.current.x+dx,dragRef.current.y+dy);
+      dragRef.current.endX=next.x;
+      dragRef.current.endY=next.y;
+      setPosition(next);
+    }
+  }
+  function onDragEnd(event){
+    if(!dragRef.current||dragRef.current.pointerId!==event.pointerId)return;
+    const savedX=dragRef.current.endX??dragRef.current.x;
+    const savedY=dragRef.current.endY??dragRef.current.y;
+    localStorage.setItem('agrivet-voice-x',String(savedX));localStorage.setItem('agrivet-voice-y',String(savedY));
+    window.setTimeout(()=>{draggedRef.current=false},0);dragRef.current=null;
+  }
+
+  function ensureRecognition(){
+    const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!Recognition)return null;
+    if(recognitionRef.current){
+      // Always refresh lang to match saved language before every start
+      recognitionRef.current.lang=localeRef.current;
+      return recognitionRef.current;
+    }
+    const recognition=new Recognition();
+    recognition.lang=localeRef.current;
+    recognition.continuous=true;
+    recognition.interimResults=true;
+    recognition.maxAlternatives=1;
+    recognition.onstart=()=>{
+      if(recognitionRef.current!==recognition)return;
+      startingRef.current=false;
+      recognizingRef.current=true;
+      retryCountRef.current=0;
+      permissionDeniedRef.current=false;
+      setIsListening(true);
+      // Preserve WAITING_FOR_USER_ACTION / COMPLETED so the farmer clearly sees the assistant is waiting on the step while still listening hands-free
+      if(workflowRef.current||waitingRef.current)setState('WAITING_FOR_USER_ACTION');
+      else if(completedRef.current)setState('COMPLETED');
+      else setState('LISTENING');
+    };
+    recognition.onend=()=>{
+      if(recognitionRef.current!==recognition)return;
+      startingRef.current=false;
+      recognizingRef.current=false;
+      setIsListening(false);
+      if(
+        mountedRef.current&&
+        continuousRef.current&&
+        openRef.current&&
+        !userStoppedRef.current&&
+        !processingRef.current&&
+        !speakingRef.current&&
+        !permissionDeniedRef.current
+      ){
+        const delay=Math.min(1800,350+retryCountRef.current*250);
+        if(restartTimerRef.current)window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current=window.setTimeout(()=>{
+          restartTimerRef.current=null;
+          startListening(false);
+        },delay);
+      }else if(mountedRef.current&&!speakingRef.current&&!processingRef.current){
+        setState(workflowRef.current||waitingRef.current?'WAITING_FOR_USER_ACTION':'IDLE');
+      }
+    };
+    recognition.onerror=event=>{
+      if(recognitionRef.current!==recognition)return;
+      startingRef.current=false;
+      recognizingRef.current=false;
+      setIsListening(false);
+      if(event.error==='not-allowed'||event.error==='service-not-allowed'){
+        permissionDeniedRef.current=true;
+        setState('ERROR');
+        setResponseText(localizeText(
+          'மைக்ரோஃபோன் அனுமதி மறுக்கப்பட்டது. உலாவி அமைப்புகளில் அனுமதிக்கவும்.',
+          'माइक्रोफ़ोन की अनुमति नहीं मिली। कृपया ब्राउज़र सेटिंग्स में अनुमति दें।',
+          'Microphone permission was denied. Please allow microphone access in your browser.'
+        ));
+      }else if(event.error==='language-not-supported'){
+        permissionDeniedRef.current=true;
+        setState('ERROR');
+        setVoiceWarning(localizeText(
+          `இந்த உலாவியில் ${localeRef.current} பேசும் அறிதல் ஆதரிக்கப்படவில்லை.`,
+          `इस ब्राउज़र में ${localeRef.current} भाषण पहचान समर्थित नहीं है।`,
+          `Speech recognition for ${localeRef.current} is not supported by this browser.`
+        ));
+      }else if(event.error==='no-speech'){
+        retryCountRef.current=Math.min(retryCountRef.current+1,5);
+      }else if(event.error==='network'){
+        retryCountRef.current=Math.min(retryCountRef.current+1,4);
+        setVoiceWarning(localizeText(
+          'குரல் அறிதலுக்கு இணைய இணைப்பு தேவைப்படலாம்.',
+          'भाषण पहचान के लिए इंटरनेट कनेक्शन आवश्यक हो सकता है।',
+          'Speech recognition encountered a network error. Check your internet connection.'
+        ));
+      }else if(event.error!=='aborted'){
+        retryCountRef.current=Math.min(retryCountRef.current+1,4);
+      }
+    };
+    recognition.onresult=event=>{
+      if(recognitionRef.current!==recognition)return;
+      // Prevent self-listening while TTS is speaking or within echo-guard window
+      if(speakingRef.current||Date.now()-lastSpeakEndedAtRef.current<450||processingRef.current)return;
+      let interim='',finalText='',finalIdx=-1;
+      for(let i=event.resultIndex;i<event.results.length;i++){
+        const text=event.results[i][0]?.transcript||'';
+        if(event.results[i].isFinal){
+          finalText+=text;
+          finalIdx=i;
+        }else{
+          interim+=text;
+        }
+      }
+      const display=(finalText||interim).trim();
+      if(display)setRecognized(display);
+      const trimmedFinal=finalText.trim();
+      if(!trimmedFinal)return;
+      const normalized=trimmedFinal.replace(/\s+/g,' ').toLowerCase();
+      const resultKey=`${finalIdx}:${normalized}`;
+      if(lastSessionResultKeyRef.current===resultKey)return;
+      const now=Date.now();
+      if(lastUtteranceRef.current.text===normalized&&now-lastUtteranceRef.current.at<3000)return;
+      lastSessionResultKeyRef.current=resultKey;
+      lastUtteranceRef.current={text:normalized,at:now};
+      processingRef.current=true;
+      stopRecognitionOnly();
+      processUtterance(trimmedFinal);
+    };
+    recognitionRef.current=recognition;
+    return recognition;
+  }
+  function startListening(greet=false){
+    userStoppedRef.current=false;
+    permissionDeniedRef.current=false;
+    if(!openRef.current){openRef.current=true;setOpen(true)}
+    const activeLocale=localeRef.current;
+    if(greet){
+      // Always speak greeting FIRST and let utterance.onend start the mic to avoid self-listening/race
+      updateVoiceAvailabilityWarning(activeLocale);
+      const msg=localizeText(
+        'வணக்கம்! நான் AgriVet AI உதவியாளர். உங்களுக்கு என்ன உதவி வேண்டும்?',
+        'नमस्ते! मैं आपका AgriVet AI सहायक हूँ। मैं आपकी क्या मदद कर सकता हूँ?',
+        'Hello! I’m your AgriVet AI assistant. How can I help you today?'
+      );
+      setResponseText(msg);
+      processingRef.current=true;
+      lastSessionResultKeyRef.current='';
+      speak(msg);
+      return;
+    }
+    if(processingRef.current||speakingRef.current||recognizingRef.current||startingRef.current)return;
+    const recognition=ensureRecognition();
+    if(!recognition){
+      setState('ERROR');
+      setResponseText(localizeText(
+        'இந்த உலாவியில் பேசும் அறிதல் ஆதரிக்கப்படவில்லை.',
+        'इस ब्राउज़र में आवाज़ पहचान उपलब्ध नहीं है।',
+        'Speech recognition is not supported in this browser.'
+      ));
+      return;
+    }
+    // Enforce saved language BEFORE starting microphone listening
+    recognition.lang=activeLocale;
+    lastSessionResultKeyRef.current='';
+    startingRef.current=true;
+    try{
+      recognition.start();
+    }catch(error){
+      startingRef.current=false;
+      if(error.name==='InvalidStateError'){
+        recognizingRef.current=true;
+        setIsListening(true);
+      }else{
+        setState('ERROR');
+      }
+    }
+  }
+  function toggleAssistant(){
+    if(draggedRef.current)return;
+    if(!openRef.current){
+      openRef.current=true;
+      setOpen(true);
+      window.setTimeout(()=>startListening(true),60);
+    }else if(speakingRef.current){
+      // Allow farmer to interrupt the assistant immediately
+      cancelSpeechOnly();
+      processingRef.current=false;
+      userStoppedRef.current=false;
+      startListening(false);
+    }else if(recognizingRef.current||startingRef.current){
+      stopAll();
+    }else{
+      startListening(false);
+    }
+  }
+
+  function persistWorkflow(wf){
+    workflowRef.current=wf;
+    if(wf)sessionStorage.setItem('agrivet-voice-workflow',JSON.stringify(wf));
+    else sessionStorage.removeItem('agrivet-voice-workflow');
+  }
+  function currentStepInfo(){
+    const wf=workflowRef.current;
+    if(!wf||wf.workflow!=='add-livestock')return null;
+    const steps=getAddLivestockSteps(languageRef.current);
+    return steps[wf.step]||null;
+  }
+  function showStep(stepIndex,customMessage=null){
+    const steps=getAddLivestockSteps(languageRef.current);
+    const step=steps[stepIndex];
+    if(!step){
+      persistWorkflow(null);
+      waitingRef.current=false;
+      livestockMenuClickedRef.current=false;
+      addLivestockClickedRef.current=false;
+      livestockSubmittedRef.current=false;
+      const done=localizeText(
+        'கால்நடை பதிவு நிறைவடைந்தது!',
+        'पशुधन पंजीकरण पूरा हुआ!',
+        'Livestock registration is complete!'
+      );
+      setResponseText(done);
+      completedRef.current=true;
+      stateRef.current='COMPLETED';
+      setState('COMPLETED');
+      highlightTarget('livestock-table',done);
+      speak(done);
+      return;
+    }
+    completedRef.current=false;
+    persistWorkflow({workflow:'add-livestock',step:stepIndex,expectedTarget:step.target,expectedAction:step.action});
+    waitingRef.current=true;
+    const text=customMessage||step.text;
+    setResponseText(text);
+    stateRef.current='WAITING_FOR_USER_ACTION';
+    setState('WAITING_FOR_USER_ACTION');
+    if(spotlightTimerRef.current)window.clearTimeout(spotlightTimerRef.current);
+    spotlightTimerRef.current=window.setTimeout(()=>{
+      advancingRef.current=false;
+      highlightTarget(step.target,text);
+    },120);
+    speak(text);
+  }
+  function startAddGuide(){
+    if(inputTimerRef.current){window.clearTimeout(inputTimerRef.current);inputTimerRef.current=null}
+    livestockMenuClickedRef.current=false;
+    addLivestockClickedRef.current=false;
+    livestockSubmittedRef.current=false;
+    advancingRef.current=false;
+    const path=pathnameRef.current;
+    if(path==='/livestock/add'){
+      showStep(2,localizeText(
+        'நீங்கள் ஏற்கனவே கால்நடை சேர்க்கும் பக்கத்தில் உள்ளீர்கள். இப்போது விலங்கின் பெயரை உள்ளிடுங்கள்.',
+        'आप पहले से पशुधन जोड़ने वाले पृष्ठ पर हैं। अब पशु का नाम दर्ज करें।',
+        'You are already on the Add Livestock page. Now enter the animal’s name.'
+      ));
+    }else if(path==='/livestock'){
+      showStep(1,localizeText(
+        'நீங்கள் கால்நடை பட்டியல் பக்கத்தில் உள்ளீர்கள். இப்போது “Add Livestock” பட்டனை அழுத்துங்கள்.',
+        'आप पशुधन सूची पृष्ठ पर हैं। अब “Add Livestock” बटन दबाएँ।',
+        'You are on the My Livestock page. Now click Add Livestock.'
+      ));
+    }else{
+      showStep(0);
+    }
+  }
+  function advanceAddGuide(expectedFromStep=null){
+    const wf=workflowRef.current;
+    if(!wf||wf.workflow!=='add-livestock'||advancingRef.current)return;
+    if(expectedFromStep!==null&&wf.step!==expectedFromStep)return;
+    advancingRef.current=true;
+    if(inputTimerRef.current){window.clearTimeout(inputTimerRef.current);inputTimerRef.current=null}
+    setState('VERIFYING_ACTION');
+    const nextStep=wf.step+1;
+    window.setTimeout(()=>showStep(nextStep),180);
+  }
+
+  function localIntent(text){
+    const l=text.toLowerCase();
+    // Never hijack health/feed/medicine questions containing "cow"
+    const isCareQuestion=/feed|ration|water|milk|medicine|vaccine|fever|sick|diet|eat|symptom|தீவனம்|மருந்து|காய்ச்சல்|நோய்|உணவு|चारा|दवा|बुखार|बीमार|खाना/.test(l);
+    if(/\b(cancel|stop guide|stop guidance|exit guide)\b|ரத்து|வழிகாட்டி நிறுத்து|रद्द|गाइड बंद/.test(l)){
+      return {intent:'CANCEL_GUIDE',action:'COMPLETE',route:null,targetElement:null,spokenResponse:localizeText('வழிகாட்டுதலை நிறுத்திவிட்டேன். எப்போது வேண்டுமானாலும் கேட்கலாம்.','मैंने मार्गदर्शन रोक दिया है। आप कभी भी फिर से पूछ सकते हैं।','Okay, I have stopped the guidance. Ask me anytime.'),nextStep:'COMPLETE'};
+    }
+    if(workflowRef.current&&/\b(repeat|again|what should i do|what next|stuck|help me|i don't understand)\b|மீண்டும்|புரியவில்லை|அடுத்து என்ன|இங்கே என்ன|फिर से|दोबारा|समझ नहीं|क्या करूँ|यहाँ क्या/.test(l)){
+      return {intent:'REPEAT_STEP',action:'HIGHLIGHT',route:null,targetElement:currentStepInfo()?.target||null,spokenResponse:currentStepInfo()?.text||'',nextStep:'WAIT_FOR_USER_ACTION'};
+    }
+    if(!isCareQuestion&&(
+      /\b(add|register|create|new)\b.{0,20}\b(cow|livestock|animal|cattle|buffalo|goat|sheep|poultry)\b/.test(l)||
+      /\bhow (do i|to|can i) (add|register)\b.{0,20}\b(cow|livestock|animal|cattle|buffalo|goat|sheep|poultry)\b/.test(l)||
+      /(மாடு|கால்நடை|பசு|விலங்கு).{0,20}(சேர்|பதிவு|புதிய)/.test(text)||
+      /(சேர்|பதிவு|புதிய).{0,20}(மாடு|கால்நடை|பசு|விலங்கு)/.test(text)||
+      /(गाय|पशु|पशुधन|जानवर|भैंस|बकरी).{0,20}(जोड़|पंजीकरण|नया|नई|ऐड|डाल)/.test(text)||
+      /(जोड़|पंजीकरण|नया|नई).{0,20}(गाय|पशु|पशुधन|जानवर|भैंस|बकरी)/.test(text)
+    )){
+      return {intent:'GUIDE_USER',workflow:'add-livestock',action:'HIGHLIGHT',route:null,targetElement:'livestock-menu',spokenResponse:'',nextStep:'WAIT_FOR_USER_ACTION'};
+    }
+    // Allow farmer to verbally confirm a pre-selected dropdown (species/health) ONLY if the DOM field actually has a value
+    if(workflowRef.current&&/\b(next|done|selected|continue|ready)\b|அடுத்தது|முடிந்தது|சரி|தொடர்|अगला|हो गया|ठीक है|आगे/.test(l)){
+      const wf=workflowRef.current;
+      if(wf.step===3||wf.step===5){
+        const el=document.querySelector(`[data-voice-guide="${wf.expectedTarget}"]`);
+        if(el&&String(el.value||'').trim()){
+          return {intent:'CONFIRM_STEP',action:'HIGHLIGHT',route:null,targetElement:null,spokenResponse:'',nextStep:'WAIT_FOR_USER_ACTION'};
+        }
+      }
+      if(wf.step===2||wf.step===4){
+        const el=document.querySelector(`[data-voice-guide="${wf.expectedTarget}"]`);
+        if(el&&String(el.value||'').trim().length>=2){
+          return {intent:'CONFIRM_STEP',action:'HIGHLIGHT',route:null,targetElement:null,spokenResponse:'',nextStep:'WAIT_FOR_USER_ACTION'};
+        }
+      }
+    }
+    return null;
+  }
+
+  async function processUtterance(text){
+    const requestId=requestIdRef.current+1;
+    requestIdRef.current=requestId;
+    abortControllerRef.current?.abort();
+    const controller=new AbortController();
+    abortControllerRef.current=controller;
+
+    completedRef.current=false;
+    setRecognized(text);
+    setState('THINKING');
+    const priorHistory=historyRef.current.slice(-8);
+    historyRef.current=[...priorHistory,{role:'user',content:text}].slice(-10);
+
+    const fastIntent=localIntent(text);
+    if(fastIntent){
+      if(fastIntent.intent==='CANCEL_GUIDE'){
+        persistWorkflow(null);
+        waitingRef.current=false;
+        setSpotlight(null);
+        setSpotlightRect(null);
+        setResponseText(fastIntent.spokenResponse);
+        historyRef.current=[...historyRef.current,{role:'assistant',content:fastIntent.spokenResponse}].slice(-10);
+        speak(fastIntent.spokenResponse);
+        return;
+      }
+      if(fastIntent.intent==='REPEAT_STEP'){
+        const step=currentStepInfo();
+        if(step){
+          setResponseText(step.text);
+          highlightTarget(step.target,step.text);
+          historyRef.current=[...historyRef.current,{role:'assistant',content:step.text}].slice(-10);
+          speak(step.text);
+          return;
+        }
+      }
+      if(fastIntent.intent==='CONFIRM_STEP'){
+        advanceAddGuide(workflowRef.current?.step??null);
+        return;
+      }
+      if(fastIntent.intent==='GUIDE_USER'&&fastIntent.workflow==='add-livestock'){
+        startAddGuide();
+        historyRef.current=[...historyRef.current,{role:'assistant',content:currentStepInfo()?.text||''}].slice(-10);
+        return;
+      }
+    }
+
+    try{
+      const wfState=workflowRef.current?{...workflowRef.current}:null;
+      const ai=await sendVoiceGuide(text,languageRef.current,pathnameRef.current,priorHistory,wfState,controller.signal);
+      if(requestIdRef.current!==requestId||!mountedRef.current)return;
+      applyVoiceAction(ai);
+      historyRef.current=[...historyRef.current,{role:'assistant',content:ai.spokenResponse||''}].slice(-10);
+    }catch(error){
+      if(error?.code==='ERR_CANCELED'||error?.name==='CanceledError'||error?.name==='AbortError'||requestIdRef.current!==requestId)return;
+      const message=error.response?.data?.message||localizeText(
+        'AI சேவையை அணுக முடியவில்லை. மீண்டும் முயற்சிக்கவும்.',
+        'AI सेवा उपलब्ध नहीं है। कृपया फिर से प्रयास करें।',
+        'I could not reach the voice guide service. Please try again.'
+      );
+      setResponseText(message);
+      setState(workflowRef.current?'WAITING_FOR_USER_ACTION':'ERROR');
+      speak(message);
+    }
+  }
+  function applyVoiceAction(action){
+    if(!action)return;
+    if(action.intent==='CANCEL_GUIDE'){
+      persistWorkflow(null);
+      waitingRef.current=false;
+      setSpotlight(null);
+      setSpotlightRect(null);
+      const msg=action.spokenResponse||'';
+      setResponseText(msg);
+      speak(msg);
+      return;
+    }
+    if(action.intent==='REPEAT_STEP'&&workflowRef.current){
+      const step=currentStepInfo();
+      if(step){
+        setResponseText(step.text);
+        highlightTarget(step.target,step.text);
+        speak(step.text);
+        return;
+      }
+    }
+    if(action.intent==='GUIDE_USER'&&action.workflow==='add-livestock'){
+      startAddGuide();
+      return;
+    }
+    // Preserve active workflow when answering a side question!
+    if(workflowRef.current&&action.intent==='ANSWER'){
+      const msg=action.spokenResponse||'';
+      const step=currentStepInfo();
+      setResponseText(msg);
+      waitingRef.current=true;
+      if(step)highlightTarget(step.target,step.text);
+      speak(msg);
+      return;
+    }
+    const targetRoute=action.route&&action.route!==pathnameRef.current?action.route:null;
+    if(targetRoute&&action.action==='NAVIGATE'){
+      setState('NAVIGATING');
+      navigate(targetRoute);
+    }
+    const target=action.targetElement;
+    const spoken=action.spokenResponse||'';
+    if(target){
+      if(spotlightTimerRef.current)window.clearTimeout(spotlightTimerRef.current);
+      spotlightTimerRef.current=window.setTimeout(()=>highlightTarget(target,spoken),targetRoute?500:60);
+    }else if(!workflowRef.current){
+      setSpotlight(null);
+      setSpotlightRect(null);
+    }
+    setResponseText(spoken);
+    waitingRef.current=action.nextStep==='WAIT_FOR_USER_ACTION'||Boolean(workflowRef.current);
+    setState(waitingRef.current?'WAITING_FOR_USER_ACTION':'SPEAKING');
+    speak(spoken);
+  }
+  function highlightTarget(target,message){
+    if(!target){setSpotlight(null);setSpotlightRect(null);return}
+    let element=document.querySelector(`[data-voice-guide="${target}"]`);
+    if(element&&SIDEBAR_GUIDE_TARGETS.has(target)){
+      const r=element.getBoundingClientRect();
+      if(r.width===0||r.right<=0){
+        window.dispatchEvent(new Event('agrivet-open-sidebar'));
+        window.setTimeout(()=>{
+          const reopened=document.querySelector(`[data-voice-guide="${target}"]`);
+          if(reopened){
+            reopened.scrollIntoView({behavior:'smooth',block:'center',inline:'center'});
+            setSpotlight({target,message});
+            setSpotlightRect(reopened.getBoundingClientRect());
+          }
+        },260);
+        return;
+      }
+    }
+    if(!element){setSpotlight({target,message});setSpotlightRect(null);return}
+    element.scrollIntoView({behavior:'smooth',block:'center',inline:'center'});
+    setSpotlight({target,message});
+    setSpotlightRect(element.getBoundingClientRect());
+  }
+
+  useEffect(()=>{
+    if(!spotlight)return;
+    const update=()=>{
+      const element=document.querySelector(`[data-voice-guide="${spotlight.target}"]`);
+      setSpotlightRect(element?element.getBoundingClientRect():null);
+    };
+    update();
+    window.addEventListener('resize',update);
+    window.addEventListener('scroll',update,true);
+    return()=>{window.removeEventListener('resize',update);window.removeEventListener('scroll',update,true)};
+  },[spotlight,location.pathname]);
+
+  // Verify actual route transitions and adapt if user navigates unexpectedly
+  useEffect(()=>{
+    const wf=workflowRef.current;
+    if(!wf||wf.workflow!=='add-livestock')return;
+    const path=location.pathname;
+    if(wf.step===0&&path==='/livestock'){
+      livestockMenuClickedRef.current=false;
+      advanceAddGuide(0);
+    }else if((wf.step===0||wf.step===1)&&path==='/livestock/add'){
+      livestockMenuClickedRef.current=false;
+      addLivestockClickedRef.current=false;
+      showStep(2,localizeText(
+        'சிறந்தது! இப்போது விலங்கின் பெயரை உள்ளிடுங்கள்.',
+        'बहुत अच्छा! अब पशु का नाम दर्ज करें।',
+        'Great! Now enter the animal’s name.'
+      ));
+    }else if(wf.step===6&&livestockSubmittedRef.current&&path==='/livestock'){
+      livestockSubmittedRef.current=false;
+      advanceAddGuide(6);
+    }else if(wf.step>=2&&wf.step<=6&&path!=='/livestock/add'&&!(wf.step===6&&livestockSubmittedRef.current&&path==='/livestock')){
+      // User left the Add Livestock form unexpectedly: adapt cleanly without losing workflow
+      showStep(0,localizeText(
+        'நீங்கள் கால்நடை படிவத்திலிருந்து வெளியேறிவிட்டீர்கள். தொடர “My Livestock” பிரிவைத் திறக்கவும்.',
+        'आप पशुधन फ़ॉर्म से बाहर आ गए हैं। जारी रखने के लिए “My Livestock” अनुभाग खोलें।',
+        'You left the Add Livestock form. Open My Livestock to continue adding your animal.'
+      ));
+    }
+  },[location.pathname]);
+
+  // Verify real DOM interactions strictly one step at a time (NO premature advancement)
+  useEffect(()=>{
+    function scheduleTextVerify(stepIndex,element){
+      if(inputTimerRef.current)window.clearTimeout(inputTimerRef.current);
+      const val=String(element?.value||'').trim();
+      if(val.length<2)return;
+      inputTimerRef.current=window.setTimeout(()=>{
+        inputTimerRef.current=null;
+        const wf=workflowRef.current;
+        if(!wf||wf.step!==stepIndex||advancingRef.current)return;
+        if(String(element.value||'').trim().length>=2){
+          advanceAddGuide(stepIndex);
+        }
+      },2200);
+    }
+    function onGuideInteraction(event){
+      const wf=workflowRef.current;
+      if(!wf||wf.workflow!=='add-livestock'||advancingRef.current||stateRef.current==='VERIFYING_ACTION')return;
+      const element=event.target.closest?.('[data-voice-guide]');
+      const target=element?.dataset?.voiceGuide;
+      if(!target)return;
+      const step=wf.step;
+      if(event.type==='click'&&step===0&&target==='livestock-menu'){
+        livestockMenuClickedRef.current=true;
+      }else if(event.type==='click'&&step===1&&target==='add-livestock'){
+        addLivestockClickedRef.current=true;
+      }else if(event.type==='submit'&&step===6&&target==='save-form'){
+        livestockSubmittedRef.current=true;
+      }else if(step===2&&target==='cow-name'){
+        if(event.type==='input'){
+          // Debounced idle check so we never cut off the farmer mid-typing (e.g. after 2 letters of "Lakshmi")
+          scheduleTextVerify(2,element);
+        }else if(event.type==='change'||event.type==='blur'||(event.type==='keydown'&&event.key==='Enter')){
+          if(String(element.value||'').trim().length>=2)advanceAddGuide(2);
+        }
+      }else if(step===2&&target==='livestock-species'&&(event.type==='focusin'||event.type==='click')){
+        const nameEl=document.querySelector('[data-voice-guide="cow-name"]');
+        if(String(nameEl?.value||'').trim().length>=2)advanceAddGuide(2);
+      }else if(step===3&&target==='livestock-species'){
+        if(event.type==='change'&&String(element.value||'').trim())advanceAddGuide(3);
+      }else if(step===3&&target==='livestock-breed'&&(event.type==='focusin'||event.type==='click')){
+        const speciesEl=document.querySelector('[data-voice-guide="livestock-species"]');
+        if(String(speciesEl?.value||'').trim())advanceAddGuide(3);
+      }else if(step===4&&target==='livestock-breed'){
+        if(event.type==='input'){
+          scheduleTextVerify(4,element);
+        }else if(event.type==='change'||event.type==='blur'||(event.type==='keydown'&&event.key==='Enter')){
+          if(String(element.value||'').trim().length>=2)advanceAddGuide(4);
+        }
+      }else if(step===4&&target==='livestock-health'&&(event.type==='focusin'||event.type==='click')){
+        const breedEl=document.querySelector('[data-voice-guide="livestock-breed"]');
+        if(String(breedEl?.value||'').trim().length>=2)advanceAddGuide(4);
+      }else if(step===5&&target==='livestock-health'){
+        if(event.type==='change'&&String(element.value||'').trim())advanceAddGuide(5);
+      }else if(step===5&&target==='save-livestock'&&(event.type==='focusin'||event.type==='click')){
+        const healthEl=document.querySelector('[data-voice-guide="livestock-health"]');
+        if(String(healthEl?.value||'').trim())advanceAddGuide(5);
+      }
+    }
+    document.addEventListener('input',onGuideInteraction,true);
+    document.addEventListener('change',onGuideInteraction,true);
+    document.addEventListener('blur',onGuideInteraction,true);
+    document.addEventListener('keydown',onGuideInteraction,true);
+    document.addEventListener('focusin',onGuideInteraction,true);
+    document.addEventListener('click',onGuideInteraction,true);
+    document.addEventListener('submit',onGuideInteraction,true);
+    return()=>{
+      document.removeEventListener('input',onGuideInteraction,true);
+      document.removeEventListener('change',onGuideInteraction,true);
+      document.removeEventListener('blur',onGuideInteraction,true);
+      document.removeEventListener('keydown',onGuideInteraction,true);
+      document.removeEventListener('focusin',onGuideInteraction,true);
+      document.removeEventListener('click',onGuideInteraction,true);
+      document.removeEventListener('submit',onGuideInteraction,true);
+    };
+  },[]);
+
+  useEffect(()=>{const clamp=()=>setPosition(previous=>clampPosition(previous.x,previous.y));window.addEventListener('resize',clamp);return()=>window.removeEventListener('resize',clamp)},[]);
+
+  return <>
+    {spotlight&&spotlightRect&&<div className="voice-spotlight" style={{top:spotlightRect.top-5,left:spotlightRect.left-5,width:spotlightRect.width+10,height:spotlightRect.height+10}}><div className="voice-spotlight-tooltip">{spotlight.message}</div></div>}
+    <div className="floating-chat" style={{left:position.x,top:position.y,right:'auto',bottom:'auto'}}>
+      {open&&<div className="floating-panel voice-guide-panel">
+        <div className="floating-head"><b><Volume2 size={14}/> {t('AI Assistant')} · {locale}</b><button onClick={closeAssistant} aria-label="Close assistant"><X size={16}/></button></div>
+        <div className="voice-state"><span className={`state-dot state-${state.toLowerCase()}`}/><b>{state.replaceAll('_',' ')}</b>{isListening&&state!=='LISTENING'&&<small className="voice-listening-chip">{language==='Tamil'?'· கேட்கிறது':language==='Hindi'?'· सुन रहा है':'· Listening'}</small>}</div>
+        {voiceWarning&&<div className="voice-warning" role="status">{voiceWarning}</div>}
+        {recognized&&<div className="voice-transcript"><small>{t('You said')}</small><p>{recognized}</p></div>}
+        {responseText&&<div className="voice-response"><small>{t('Assistant')}</small><p>{responseText}</p></div>}
+        <div className="voice-controls">
+          <button type="button" className={isListening?'active':''} onClick={()=>isListening?stopAll():(cancelSpeechOnly(),processingRef.current=false,startListening(false))}>{isListening?<MicOff size={15}/>:<Mic size={15}/>} {isListening?(language==='Tamil'?'நிறுத்து':language==='Hindi'?'रोकें':'Stop listening'):(language==='Tamil'?'கேளுங்கள்':language==='Hindi'?'सुनें':'Listen')}</button>
+          <button type="button" onClick={()=>window.speechSynthesis?.pause()}><Pause size={15}/> {t('Pause')}</button>
+          <button type="button" onClick={()=>window.speechSynthesis?.resume()}><Volume2 size={15}/> {t('Continue')}</button>
+          <button type="button" onClick={stopAll}><Square size={13}/> {t('Stop')}</button>
+        </div>
+        <label className="continuous-toggle"><input type="checkbox" checked={continuous} onChange={event=>{setContinuous(event.target.checked);continuousRef.current=event.target.checked}}/>{language==='Tamil'?'தொடர்ந்து கேள்':language==='Hindi'?'लगातार सुनें':'Keep listening continuously'}</label>
+      </div>}
+      <button className={`chat-fab voice-fab ${isListening?'is-listening':''}`} aria-label={t('AI Voice Assistant')} onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd} onClick={toggleAssistant}>{isListening?<MicOff size={21}/>:<Mic size={21}/>}</button>
+    </div>
+  </>
 }
 
 let activeGoogleCredentialHandler=null;
@@ -1314,11 +2282,11 @@ function Settings(){
     toast.success(t('Livestock backup downloaded'));
   }
   return <><PageHeader title="Settings" subtitle="Manage your farm profile, project preferences and reminders"/><form onSubmit={save}><div className="settings-grid">
-    <Card title="Profile & Preferences"><div className="fields"><label>{t('Name')}<input name="name" value={settings.name} onChange={update} required/></label><label>{t('Email')}<input name="email" type="email" value={settings.email} readOnly/></label><label>{t('Farm name')}<input name="farmName" value={settings.farmName} onChange={update} required/></label><label>{t('District or region')}<input name="district" value={settings.district} onChange={update}/></label><label>{t('Language')}<select value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select></label><div className="profile-picture-field"><span>{t('Profile picture')}</span><div className="profile-picture-row"><div className="profile-picture-preview">{settings.profilePicture?<img src={settings.profilePicture} alt=""/>:getProfileInitials(settings.name)}</div><div className="profile-picture-actions"><input ref={profilePictureInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseProfilePicture} hidden/><button type="button" className="btn light" onClick={()=>profilePictureInput.current?.click()} disabled={loading||saving}>{t('Choose picture')}</button><small>{t('Use a JPG, PNG, or WebP image up to 5 MB. Save settings to apply.')}</small></div></div></div></div></Card>
+    <Card title="Profile & Preferences"><div className="fields"><label>{t('Name')}<input name="name" value={settings.name} onChange={update} required/></label><label>{t('Email')}<input name="email" type="email" value={settings.email} readOnly/></label><label>{t('Farm name')}<input name="farmName" value={settings.farmName} onChange={update} required/></label><label>{t('District or region')}<input name="district" value={settings.district} onChange={update}/></label><label>{t('Language')}<select data-voice-guide="settings-language" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select></label><div className="profile-picture-field"><span>{t('Profile picture')}</span><div className="profile-picture-row"><div className="profile-picture-preview">{settings.profilePicture?<img src={settings.profilePicture} alt=""/>:getProfileInitials(settings.name)}</div><div className="profile-picture-actions"><input ref={profilePictureInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseProfilePicture} hidden/><button type="button" className="btn light" onClick={()=>profilePictureInput.current?.click()} disabled={loading||saving}>{t('Choose picture')}</button><small>{t('Use a JPG, PNG, or WebP image up to 5 MB. Save settings to apply.')}</small></div></div></div></div></Card>
     <Card title="Project defaults"><div className="fields"><label>{t('Temperature unit')}<select name="temperatureUnit" value={settings.temperatureUnit} onChange={update}><option>Celsius (°C)</option><option>Fahrenheit (°F)</option></select></label><label>{t('Weight unit')}<select name="weightUnit" value={settings.weightUnit} onChange={update}><option>Kilograms (kg)</option><option>Pounds (lb)</option></select></label></div><div className="settings-note"><b>{t('AI and health data')}</b><p>{t('Disease detection unavailable')}. {t('No validated veterinary model is configured.')}</p></div></Card>
     <Card title="Alerts & reminders"><div className="settings-toggles"><label className="setting-toggle"><span><b>{t('Critical health alerts')}</b><small>{t('Show alerts when a livestock record needs urgent review.')}</small></span><input type="checkbox" name="alert.health" checked={settings.alerts.health} onChange={update}/></label><label className="setting-toggle"><span><b>{t('Vaccination reminders')}</b><small>{t('Keep vaccination due dates visible in project reminders.')}</small></span><input type="checkbox" name="alert.vaccination" checked={settings.alerts.vaccination} onChange={update}/></label><label className="setting-toggle"><span><b>{t('Sensor status alerts')}</b><small>{t('Include disconnected or low-battery devices in reminders.')}</small></span><input type="checkbox" name="alert.sensors" checked={settings.alerts.sensors} onChange={update}/></label></div></Card>
     <Card title="Livestock data"><div className="settings-note"><b>{t('Export your records')}</b><p>{t('Download a JSON backup of the livestock records currently available in this app.')}</p><button type="button" className="btn light" onClick={exportLivestock}>{t('Download livestock backup')}</button></div></Card>
-    <div className="settings-actions"><button className="btn primary" type="submit" disabled={loading||saving}>{saving?t('Saving...'):t('Save Settings')}</button></div>
+    <div className="settings-actions"><button data-voice-guide="settings-save" className="btn primary" type="submit" disabled={loading||saving}>{saving?t('Saving...'):t('Save Settings')}</button></div>
   </div></form></>
 }
 function Notifications(){
