@@ -473,6 +473,7 @@ function Header({setMenu}) {
   const profilePicture=settings.profilePicture||authenticatedProfile.profilePicture;
   useEffect(()=>setProfileImageFailed(false),[profilePicture]);
   const animalMatches=normalizedQuery?animals.filter(animal=>`${animal.name} ${animal.id} ${animal.species} ${animal.breed||''}`.toLowerCase().includes(normalizedQuery)).slice(0,5):[];
+  const notificationCount=settings.alerts?.health?animals.filter(animal=>animal.risk!=='Healthy').length:0;
   const pageMatches=normalizedQuery?globalSearchPages.filter(item=>`${item.label} ${item.keywords}`.toLowerCase().includes(normalizedQuery)).slice(0,5):[];
   function chooseResult(path){
     setQuery('');
@@ -502,7 +503,7 @@ function Header({setMenu}) {
         </div>}
       </div>
       <select aria-label="Language" className="language-select" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select>
-      <button className="icon-button" onClick={()=>navigate('/notifications')}><Bell size={17}/><i>3</i></button>
+      <button className="icon-button" onClick={()=>navigate('/notifications')}><Bell size={17}/>{notificationCount>0&&<i>{notificationCount>99?'99+':notificationCount}</i>}</button>
       <button className="icon-button" aria-label={t('Support')} onClick={()=>navigate('/support')}><CircleHelp size={17}/></button>
       <button className="profile" onClick={()=>navigate('/settings')} title={t('Settings')} aria-label={t('Open settings')}><div className="profile-avatar">{profilePicture&&!profileImageFailed?<img src={profilePicture} alt="" onError={()=>setProfileImageFailed(true)}/>:profileInitials}</div><ChevronDown size={13}/></button>
     </div>
