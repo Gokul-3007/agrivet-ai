@@ -203,3 +203,11 @@
 .vaccine-record-label{font-size:8px;letter-spacing:.9px;color:#8c887f}.vaccine-record-card h3{font-size:14px;margin:5px 0}.vaccine-record-card p{font-size:9px;color:#737b82;margin:0}
 .vaccine-record-footer{display:flex;justify-content:space-between;border-top:1px solid #eee8de;margin:13px 0 10px;padding-top:9px;font-size:9px}.vaccine-record-footer span{color:#7b8186}.vaccine-record-footer b{color:#795c31}.vaccine-record-card .btn{width:100%}
 @media(max-width:760px){.health-dashboard,.fertility-content,.nutrition-dashboard,.vaccination-content{grid-template-columns:1fr}.health-hero,.fertility-hero,.nutrition-hero,.vaccination-hero{padding:15px;gap:12px;flex-wrap:wrap}.fertility-hero:after{right:-70px}.fertility-orbit{width:65px;height:65px}.fertility-next{border-left:0;border-top:1px solid #ffffff32;padding:10px 0 0;width:100%}.fertility-stats{grid-template-columns:1fr 1fr}.cycle-track{padding-left:4px;padding-right:4px}.cycle-step b{font-size:8px}.nutrition-hero>div:first-child{flex-basis:100%}.intake-total{flex:1;min-width:0}.vaccination-progress{width:100%;border-left:0;border-top:1px solid #e8d9bf;padding:10px 0 0}.vaccination-stats{flex-wrap:wrap}.vaccination-stats>div{min-width:calc(50% - 8px)}}
+.notification-list .notification-item{gap:8px;padding:0 4px;border-radius:3px}
+.notification-item.unread{background:#851d250a}
+.notification-item.unread b{color:var(--maroon)}
+.notification-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notification-new{font-size:9px;font-weight:700;color:#fff;background:var(--maroon);border-radius:9px;padding:2px 7px}
+.notification-dismiss{border:0;background:transparent;color:#98a2b3;display:grid;place-items:center;width:24px;height:24px;border-radius:4px}
+.notification-dismiss:hover{background:#f2f4f7;color:#444}
+.notification-list .notification-empty{justify-content:center;color:#777;border-bottom:0}

@@ -1,5 +1,5 @@
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import {
   Activity, Bell, ChevronDown, CircleHelp, Contact as ContactIcon, HeartPulse,
@@ -452,6 +452,63 @@ const globalSearchPages=[
   {label:'Support',path:'/support',keywords:'help ticket contact'}
 ];
 
+// ---------- Notification read / dismissed state ----------
+// Notifications are derived from animals that are not Healthy. The key includes the risk and status,
+// so a notification the user has read or dismissed comes back if that animal's condition changes.
+const NOTIFICATION_STATE_EVENT='agrivet-notifications-changed';
+function notificationStorageKey(){
+  try{
+    const user=JSON.parse(localStorage.getItem('agrivet-user')||'null');
+    return `agrivet-notifications:${user?.id||user?.email||'guest'}`;
+  }catch{return 'agrivet-notifications:guest'}
+}
+function readNotificationState(){
+  try{
+    const value=JSON.parse(localStorage.getItem(notificationStorageKey())||'{}');
+    return {read:Array.isArray(value.read)?value.read:[],dismissed:Array.isArray(value.dismissed)?value.dismissed:[]};
+  }catch{return {read:[],dismissed:[]}}
+}
+function useNotifications(){
+  const {settings}=useProjectSettings();
+  const {animals}=useAnimals();
+  const [state,setState]=useState(readNotificationState);
+  useEffect(()=>{
+    const sync=()=>setState(readNotificationState());
+    window.addEventListener(NOTIFICATION_STATE_EVENT,sync);
+    window.addEventListener('storage',sync);
+    window.addEventListener('agrivet-auth-changed',sync);
+    return ()=>{
+      window.removeEventListener(NOTIFICATION_STATE_EVENT,sync);
+      window.removeEventListener('storage',sync);
+      window.removeEventListener('agrivet-auth-changed',sync);
+    };
+  },[]);
+  const all=settings.alerts?.health
+    ?animals.filter(animal=>animal.risk!=='Healthy').map(animal=>({key:`${animal.id}|${animal.risk}|${animal.status}`,animal}))
+    :[];
+  const readKeys=new Set(state.read);
+  const dismissedKeys=new Set(state.dismissed);
+  const items=all.filter(item=>!dismissedKeys.has(item.key)).map(item=>({...item,read:readKeys.has(item.key)}));
+  const unreadCount=items.filter(item=>!item.read).length;
+  function update(change){
+    const current=readNotificationState();
+    const next=change(current);
+    // Forget keys for notifications that no longer exist so storage does not grow forever.
+    const live=new Set(all.map(item=>item.key));
+    const saved={read:[...new Set(next.read)].filter(key=>live.has(key)),dismissed:[...new Set(next.dismissed)].filter(key=>live.has(key))};
+    try{localStorage.setItem(notificationStorageKey(),JSON.stringify(saved))}catch{/* storage full or blocked */}
+    setState(saved);
+    window.dispatchEvent(new Event(NOTIFICATION_STATE_EVENT));
+  }
+  return {
+    items,unreadCount,
+    markAllRead:()=>update(current=>({...current,read:[...current.read,...items.map(item=>item.key)]})),
+    markRead:key=>update(current=>({...current,read:[...current.read,key]})),
+    dismiss:key=>update(current=>({read:[...current.read,key],dismissed:[...current.dismissed,key]})),
+    clearAll:()=>update(current=>({read:[...current.read,...items.map(item=>item.key)],dismissed:[...current.dismissed,...items.map(item=>item.key)]}))
+  };
+}
+
 function Header({setMenu}) {
   const {language,setLanguage,t}=useLanguage();
   const {animals}=useAnimals();
@@ -471,7 +528,7 @@ function Header({setMenu}) {
   const profilePicture=settings.profilePicture||authenticatedProfile.profilePicture;
   useEffect(()=>setProfileImageFailed(false),[profilePicture]);
   const animalMatches=normalizedQuery?animals.filter(animal=>`${animal.name} ${animal.id} ${animal.species} ${animal.breed||''}`.toLowerCase().includes(normalizedQuery)).slice(0,5):[];
-  const notificationCount=settings.alerts?.health?animals.filter(animal=>animal.risk!=='Healthy').length:0;
+  const {unreadCount:notificationCount}=useNotifications();
   const pageMatches=normalizedQuery?globalSearchPages.filter(item=>`${item.label} ${item.keywords}`.toLowerCase().includes(normalizedQuery)).slice(0,5):[];
   function chooseResult(path){
     setQuery('');
@@ -501,7 +558,7 @@ function Header({setMenu}) {
         </div>}
       </div>
       <select aria-label="Language" className="language-select" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select>
-      <button className="icon-button" onClick={()=>navigate('/notifications')}><Bell size={17}/>{notificationCount>0&&<i>{notificationCount>99?'99+':notificationCount}</i>}</button>
+      <button className="icon-button" aria-label={notificationCount?`${t('Notifications')} (${notificationCount})`:t('Notifications')} onClick={()=>navigate('/notifications')}><Bell size={17}/>{notificationCount>0&&<i>{notificationCount>99?'99+':notificationCount}</i>}</button>
       <button className="icon-button" aria-label={t('Support')} onClick={()=>navigate('/support')}><CircleHelp size={17}/></button>
       <button data-voice-guide="profile-menu" className="profile" onClick={()=>navigate('/settings')} title={t('Settings')} aria-label={t('Open settings')}><div className="profile-avatar">{profilePicture&&!profileImageFailed?<img src={profilePicture} alt="" onError={()=>setProfileImageFailed(true)}/>:profileInitials}</div><ChevronDown size={13}/></button>
     </div>
@@ -546,6 +603,7 @@ function Sidebar({open,setOpen}) {
 
 function Layout(){
   const [menu,setMenu]=useState(false);
+  const location=useLocation();
   useEffect(()=>{
     const openMenu=()=>setMenu(true);
     window.addEventListener('agrivet-open-sidebar',openMenu);
@@ -554,7 +612,7 @@ function Layout(){
   return <div className="app-shell">
     <Header setMenu={setMenu}/><Sidebar open={menu} setOpen={setMenu}/>
     {menu&&<button aria-label="Close menu" className="backdrop" onClick={()=>setMenu(false)}/>}
-    <main className="workspace"><Outlet/></main>
+    <main className="workspace"><PageErrorBoundary resetKey={location.pathname}><Outlet/></PageErrorBoundary></main>
     <FloatingChat/>
   </div>
 }
@@ -800,6 +858,27 @@ function AIDetection(){
   </div>:<div className="empty-state"><ShieldPlus size={38}/><h3>AI-assisted preliminary health risk assessment</h3><p>Submit observed symptoms for a non-diagnostic preliminary assessment. This is not a veterinary diagnosis.</p></div>}</Card></div></>;
 }
 
+// YYYY-MM-DD in the user's own timezone (toISOString() would give the UTC date, which lags in IST before 05:30).
+function localDateKey(date){
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+
+// Keeps a crash inside one page from blanking the whole app.
+class PageErrorBoundary extends Component{
+  constructor(props){super(props);this.state={error:null}}
+  static getDerivedStateFromError(error){return {error}}
+  componentDidCatch(error,info){console.error('Page crashed:',error,info?.componentStack)}
+  componentDidUpdate(previous){if(previous.resetKey!==this.props.resetKey&&this.state.error)this.setState({error:null})}
+  render(){
+    if(!this.state.error)return this.props.children;
+    return <div className="card" style={{padding:24,maxWidth:560}}>
+      <h2 style={{fontSize:16,margin:'0 0 8px'}}>Something went wrong on this page</h2>
+      <p style={{fontSize:12,color:'#6b7280',margin:'0 0 14px'}}>Your saved data is safe. Reload the page or open another section to continue.</p>
+      <button type="button" className="btn primary" onClick={()=>window.location.reload()}>Reload page</button>
+    </div>;
+  }
+}
+
 function GenericModule({title,subtitle,type='records'}){
   const navigate=useNavigate();
   const {animals}=useAnimals();
@@ -881,6 +960,7 @@ function GenericModule({title,subtitle,type='records'}){
   const healthTrend=records.filter(record=>hasNumber(record.temperature)).slice().reverse().slice(-7).map(record=>({day:dateLabel(record.eventDate||record.createdAt),temperature:Number(record.temperature)}));
   const feedTrend=records.filter(record=>hasNumber(record.fields?.feedAmount)).slice().reverse().slice(-7).map(record=>({day:dateLabel(record.eventDate||record.createdAt),feed:Number(record.fields.feedAmount)}));
   const waterTrend=records.filter(record=>hasNumber(record.fields?.waterIntake)).slice().reverse().slice(-7).map(record=>({day:dateLabel(record.eventDate||record.createdAt),water:Number(record.fields.waterIntake)}));
+  const today=localDateKey(new Date());
   const todaysNutrition=records.filter(record=>String(record.eventDate||record.createdAt||'').slice(0,10)===today);
   const feedTotal=todaysNutrition.reduce((total,record)=>total+(Number(record.fields?.feedAmount)||0),0);
   const waterTotal=todaysNutrition.reduce((total,record)=>total+(Number(record.fields?.waterIntake)||0),0);
@@ -2500,11 +2580,27 @@ function Settings(){
   </div></form></>
 }
 function Notifications(){
-  const {settings}=useProjectSettings();
-  const {animals}=useAnimals();
   const {t}=useLanguage();
-  const notifications=animals.filter(animal=>settings.alerts.health&&animal.risk!=='Healthy');
-  return <><PageHeader title="Notifications" subtitle="Health follow-up reminders based on your saved livestock records"/><Card title="Recent Notifications"><div className="notification-list">{notifications.length?notifications.map(animal=><div key={animal.id}><span className={`dot ${animal.risk==='Critical'?'red':'amber'}`}/> <b>{animal.name} ({animal.id})</b> — {t(animal.status)}</div>):<div>{t('No animals need follow-up.')}</div>}</div></Card></>
+  const navigate=useNavigate();
+  const {items,markAllRead,dismiss,clearAll}=useNotifications();
+  // Remember which items were unread when the page was opened, so they stay highlighted as "New"
+  // during this visit even though opening the page marks them as read.
+  const [newKeys,setNewKeys]=useState(()=>new Set());
+  const unreadSignature=items.filter(item=>!item.read).map(item=>item.key).join(',');
+  useEffect(()=>{
+    if(!unreadSignature)return;
+    const keys=unreadSignature.split(',');
+    setNewKeys(previous=>new Set([...previous,...keys]));
+    markAllRead();
+  },[unreadSignature]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <><PageHeader title="Notifications" subtitle="Health follow-up reminders based on your saved livestock records" actions={items.length?<button type="button" className="btn light" onClick={clearAll}>{t('Clear all')}</button>:null}/>
+    <Card title="Recent Notifications"><div className="notification-list">{items.length?items.map(({key,animal})=><div key={key} className={newKeys.has(key)?'notification-item unread':'notification-item'}>
+      <span className={`dot ${animal.risk==='Critical'?'red':'amber'}`}/>
+      <span className="notification-text"><b>{animal.name} ({animal.id})</b> — {t(animal.status)}</span>
+      {newKeys.has(key)&&<span className="notification-new">{t('New')}</span>}
+      <button type="button" className="text-action" onClick={()=>navigate(`/livestock/${animal.id}`)}>{t('View')}</button>
+      <button type="button" className="notification-dismiss" aria-label={t('Dismiss notification')} title={t('Dismiss')} onClick={()=>dismiss(key)}><X size={14}/></button>
+    </div>):<div className="notification-empty">{t('No new notifications.')}</div>}</div></Card></>
 }
 
 function PrivateRoute(){return localStorage.getItem('agrivet-token')?<Outlet/>:<Navigate to="/login" replace/>}
