@@ -103,7 +103,17 @@ const userSchema=new mongoose.Schema({name:{type:String,required:true},email:{ty
 const User=mongoose.models.User||mongoose.model('User',userSchema);
 const healthSchema=new mongoose.Schema({animal:{type:mongoose.Schema.Types.ObjectId,ref:'Animal'},animalId:String,eventDate:Date,temperature:Number,heartRate:Number,healthStatus:String,notes:String,source:{type:String,enum:['manual','physical sensor','simulated sensor'],default:'manual'},owner:{type:mongoose.Schema.Types.ObjectId,ref:'User'}},{timestamps:true});
 const HealthReading=mongoose.models.HealthReading||mongoose.model('HealthReading',healthSchema);
-const assessmentSchema=new mongoose.Schema({animalId:String,inputs:Object,result:Object,method:String,verified:{type:Boolean,default:false},owner:{type:mongoose.Schema.Types.ObjectId,ref:'User'}},{timestamps:true});
+const assessmentSchema=new mongoose.Schema({
+  animal:{type:mongoose.Schema.Types.ObjectId,ref:'Animal'},
+  animalId:String,
+  inputs:Object,
+  result:Object,
+  method:String,
+  provider:String,
+  model:String,
+  verified:{type:Boolean,default:false},
+  owner:{type:mongoose.Schema.Types.ObjectId,ref:'User',required:true}
+},{timestamps:true});
 const DiseaseAssessment=mongoose.models.DiseaseAssessment||mongoose.model('DiseaseAssessment',assessmentSchema);
 const moduleRecordSchema=new mongoose.Schema({type:{type:String,enum:['fertility','nutrition','vaccination'],required:true},animalId:{type:String,required:true},eventDate:{type:Date,required:true},fields:{type:mongoose.Schema.Types.Mixed,default:{}},notes:String,owner:{type:mongoose.Schema.Types.ObjectId,ref:'User',required:true}},{timestamps:true});
 const ModuleRecord=mongoose.models.ModuleRecord||mongoose.model('ModuleRecord',moduleRecordSchema);
@@ -356,21 +366,166 @@ app.post('/api/health',async(req,res)=>{
   res.status(201).json({success:true,data:saved,message:'Health record saved'});
 });
 
+// The validated-model disease pathway remains deliberately unavailable. Groq is a
+// separate general-purpose preliminary assessment service and must not be marked validated.
+const preliminaryAssessmentLimiter=rateLimit({windowMs:15*60*1000,max:10,standardHeaders:true,legacyHeaders:false});
+const preliminaryRiskLevels=new Set(['low','moderate','high','emergency','insufficient_information']);
+const emergencyPatterns=/\b(collapse|collapsed|cannot stand|can't stand|seizure|convulsion|unconscious|choking|severe breathing difficulty|labored breathing|laboured breathing|bloody diarrhoea|bloody diarrhea|bloat|bloated|prolonged bleeding|toxic|poisoned)\b/i;
+
+function cleanString(value,maxLength){
+  if(typeof value!=='string')return '';
+  return value.trim().replace(/\s+/g,' ').slice(0,maxLength);
+}
+
+function normalizeArray(value,maxItems,maxLength){
+  if(!Array.isArray(value))return [];
+  return [...new Set(value.map(item=>cleanString(item,maxLength)).filter(Boolean))].slice(0,maxItems);
+}
+
+function validatePreliminaryAssessmentInput(body){
+  const animalId=cleanString(body?.animalId,80);
+  const species=cleanString(body?.species,40);
+  const breed=cleanString(body?.breed,80);
+  const age=body?.age===''||body?.age==null?undefined:Number(body?.age);
+  const sex=cleanString(body?.sex,30);
+  const symptoms=normalizeArray(body?.symptoms,30,120);
+  const temperature=body?.temperature===''||body?.temperature==null?undefined:Number(body?.temperature);
+  const temperatureUnit=cleanString(body?.temperatureUnit||'Celsius (°C)',20);
+  const duration=cleanString(body?.duration,120);
+  const appetite=cleanString(body?.appetite,60);
+  const behaviour=cleanString(body?.behaviour,60);
+  const observations=cleanString(body?.observations,2000);
+  if(!animalId||!species||sex==='')return {error:'Animal, species and sex are required'};
+  if(!['Male','Female','Unknown','Neutered','Spayed'].includes(sex))return {error:'A valid sex value is required'};
+  if(age!==undefined&&(Number.isNaN(age)||age<0||age>100))return {error:'Age must be between 0 and 100'};
+  if(temperature!==undefined&&(Number.isNaN(temperature)||temperature<20||temperature>50))return {error:'Temperature must be between 20 and 50 C'};
+  if(!duration||!appetite||!behaviour)return {error:'Symptom duration, appetite and behaviour are required'};
+  if(!symptoms.length&&!observations)return {error:'Enter at least one symptom or observation'};
+  return {value:{animalId,species,breed,age,sex,symptoms,temperature,temperatureUnit,duration,appetite,behaviour,observations}};
+}
+
+function parseGroqAssessment(content){
+  let text=cleanString(content,12000);
+  if(text.startsWith('```')){
+    text=text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+  }
+  const parsed=JSON.parse(text);
+  const requiredStrings=['assessmentSummary','disclaimer'];
+  if(requiredStrings.some(key=>typeof parsed[key]!=='string'||!parsed[key].trim()))throw new Error('Assessment summary or disclaimer is missing');
+  if(!preliminaryRiskLevels.has(parsed.riskLevel))throw new Error('Invalid assessment risk level');
+  const arrays=['possibleHealthConcerns','observedSymptoms','recommendedImmediateActions','warningSigns','missingInformation'];
+  if(arrays.some(key=>!Array.isArray(parsed[key])||parsed[key].some(item=>typeof item!=='string')))throw new Error('Invalid assessment arrays');
+  if(!parsed.veterinaryReferral||typeof parsed.veterinaryReferral !== 'object'||typeof parsed.veterinaryReferral.required !== 'boolean'||typeof parsed.veterinaryReferral.urgency !== 'string'||typeof parsed.veterinaryReferral.reason !== 'string')throw new Error('Invalid veterinary referral');
+  return {
+    assessmentSummary:parsed.assessmentSummary.trim(),
+    possibleHealthConcerns:normalizeArray(parsed.possibleHealthConcerns,12,300),
+    riskLevel:parsed.riskLevel,
+    observedSymptoms:normalizeArray(parsed.observedSymptoms,30,300),
+    recommendedImmediateActions:normalizeArray(parsed.recommendedImmediateActions,20,400),
+    warningSigns:normalizeArray(parsed.warningSigns,20,300),
+    veterinaryReferral:{required:parsed.veterinaryReferral.required,urgency:parsed.veterinaryReferral.urgency.slice(0,80),reason:parsed.veterinaryReferral.reason.slice(0,500)},
+    missingInformation:normalizeArray(parsed.missingInformation,20,300),
+    disclaimer:parsed.disclaimer.trim()
+  };
+}
+
+async function preliminaryAssessment(req,res){
+  if(!mongoConnected)return res.status(503).json({success:false,message:'Assessment storage requires a connected MongoDB database'});
+  const validated=validatePreliminaryAssessmentInput(req.body);
+  if(validated.error)return res.status(400).json({success:false,message:validated.error});
+  const input=validated.value;
+  const animal=await Animal.findOne({animalId:input.animalId,owner:req.user.id});
+  if(!animal)return res.status(404).json({success:false,message:'Livestock record not found'});
+  const recordSpecies=cleanString(animal.species,40);
+  if(recordSpecies&&recordSpecies!==input.species)return res.status(400).json({success:false,message:'Selected animal species does not match the livestock record'});
+
+  const emergencyText=[...input.symptoms,input.observations,input.appetite,input.behaviour].join(' ');
+  let assessment;
+  let method;
+  let provider;
+  let model;
+  if(emergencyPatterns.test(emergencyText)){
+    assessment={
+      assessmentSummary:'Emergency warning signs are reported or strongly suggested. This is an immediate safety referral, not a diagnosis.',
+      possibleHealthConcerns:['Emergency condition requiring prompt veterinary evaluation'],
+      riskLevel:'emergency',
+      observedSymptoms:normalizeArray(input.symptoms,30,300),
+      recommendedImmediateActions:['Stop routine or delayed care and contact a veterinarian or emergency livestock service now','Keep the animal safe, calm and accessible; follow professional instructions','Arrange urgent transport if advised by a veterinarian'],
+      warningSigns:['Worsening breathing difficulty','Collapse or inability to stand','Seizures or unconsciousness','Rapid deterioration','Any emergency symptom reported'],
+      veterinaryReferral:{required:true,urgency:'Immediate',reason:'Emergency signs require prompt veterinary assessment and should not wait for an AI response.'},
+      missingInformation:[],
+      disclaimer:'AI-assisted preliminary health risk assessment. This is not a veterinary diagnosis.'
+    };
+    method='emergency_safety_override';
+    provider='agriVet safety rules';
+  }else{
+    const key=process.env.GROQ_API_KEY;
+    const groqModel=process.env.GROQ_MODEL;
+    if(!key||!groqModel)return res.status(503).json({success:false,message:'Groq assessment is not configured on the server'});
+    const systemPrompt=`You are an educational veterinary triage assistant using a general-purpose language model. This is not a validated veterinary diagnostic model and must not claim diagnosis. Produce a preliminary educational risk assessment based only on supplied observations. Identify possible health concerns, clearly not diagnoses. Do not invent test results or confidence percentages. Do not prescribe medications or dosages. Identify emergency warning signs and recommend veterinary consultation when appropriate. If insufficient, request additional information and use insufficient_information. Emergency signs require immediate referral. Respond only with valid JSON matching exactly these keys: assessmentSummary, possibleHealthConcerns, riskLevel, observedSymptoms, recommendedImmediateActions, warningSigns, veterinaryReferral, missingInformation, disclaimer. riskLevel must be one of low, moderate, high, emergency, insufficient_information. veterinaryReferral must be an object with required boolean, urgency string, reason string. All array values must be strings.`;
+    const userPrompt=JSON.stringify({task:'preliminary livestock health risk assessment',animal:input});
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),30000);
+    let groqResponse;
+    try{
+      groqResponse=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+        method:'POST',
+        headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},
+        body:JSON.stringify({model:groqModel,messages:[{role:'system',content:systemPrompt},{role:'user',content:userPrompt}],temperature:0.2,response_format:{type:'json_object'}}),
+        signal:controller.signal
+      });
+    }catch(error){
+      if(error.name==='AbortError')return res.status(504).json({success:false,message:'Groq assessment timed out. Please try again.'});
+      console.error('Groq preliminary assessment request failed:',error.message);
+      return res.status(502).json({success:false,message:'Could not reach the Groq AI service. Please try again.'});
+    }finally{clearTimeout(timeout)}
+    if(!groqResponse.ok){
+      console.error('Groq preliminary assessment failed:',groqResponse.status);
+      return res.status(502).json({success:false,message:'The Groq AI service is temporarily unavailable. Please try again.'});
+    }
+    let groqPayload;
+    try{groqPayload=await groqResponse.json()}catch(error){return res.status(502).json({success:false,message:'The Groq AI service returned an invalid response.'})}
+    const content=groqPayload?.choices?.[0]?.message?.content;
+    if(typeof content!=='string')return res.status(502).json({success:false,message:'The Groq AI service returned no assessment.'});
+    try{assessment=parseGroqAssessment(content)}catch(error){console.error('Invalid Groq assessment response:',error.message);return res.status(502).json({success:false,message:'The AI service response could not be validated.'})}
+    method='groq_preliminary_assessment';
+    provider='Groq';
+    model=groqModel;
+  }
+
+  const stored=await DiseaseAssessment.create({
+    animal:animal._id,
+    animalId:input.animalId,
+    inputs:input,
+    result:assessment,
+    method,
+    provider,
+    model,
+    verified:false,
+    owner:req.user.id
+  });
+  res.status(201).json({success:true,data:{...assessment,assessmentId:String(stored._id),provider,model:model||undefined}});
+}
+
+app.post('/api/ai/preliminary-assessment',preliminaryAssessmentLimiter,preliminaryAssessment);
 app.post('/api/ai/assess',(req,res)=>res.status(503).json({
   success:false,
   code:'DISEASE_MODEL_UNAVAILABLE',
-  message:'Disease assessment is unavailable because no validated veterinary model is configured. Contact a veterinarian for an animal-specific assessment.'
+  message:'Validated veterinary disease assessment is unavailable because no validated veterinary model is configured. This is separate from the Groq preliminary assessment.'
 }));
-app.post('/api/ai/assessments',(req,res)=>res.status(503).json({
-  success:false,
-  code:'DISEASE_MODEL_UNAVAILABLE',
-  message:'Assessments cannot be saved until a validated veterinary model is configured.'
-}));
-app.get('/api/ai/assessments',(req,res)=>res.status(503).json({
-  success:false,
-  code:'DISEASE_MODEL_UNAVAILABLE',
-  message:'Assessment history is unavailable until a validated veterinary model is configured.'
-}));
+app.post('/api/ai/assessments',async(req,res)=>{
+  if(!mongoConnected)return res.status(503).json({success:false,message:'Assessment history requires a connected MongoDB database'});
+  const id=cleanString(req.body?.assessmentId,100);
+  if(!id)return res.status(400).json({success:false,message:'assessmentId is required'});
+  const row=await DiseaseAssessment.findOne({_id:id,owner:req.user.id});
+  if(!row)return res.status(404).json({success:false,message:'Assessment not found'});
+  res.json({success:true,data:row,message:'Assessment is already stored'});
+});
+app.get('/api/ai/assessments',async(req,res)=>{
+  if(!mongoConnected)return res.status(503).json({success:false,message:'Assessment history requires a connected MongoDB database'});
+  const rows=await DiseaseAssessment.find({owner:req.user.id}).sort({createdAt:-1}).limit(100);
+  res.json({success:true,data:rows});
+});
 
 for(const path of ['sensors','notifications','reports']){
   const unavailable=(req,res)=>res.status(503).json({success:false,message:`${path} persistence is not configured`});

@@ -83,8 +83,8 @@ export async function sendVoiceGuide(message, language, currentRoute, history, w
 }
 
 export async function assessAnimal(inputs) {
-  const { data } = await api.post('/ai/assess', inputs);
-  return data;
+  const { data } = await api.post('/ai/preliminary-assessment', inputs, { timeout: 40000 });
+  return data.data;
 }
 
 export async function saveAssessment(assessment) {

@@ -714,45 +714,30 @@ function AIDetection(){
   const [assessment,setAssessment]=useState(null);
   const [assessmentError,setAssessmentError]=useState('');
   const [loading,setLoading]=useState(false);
-  const [saving,setSaving]=useState(false);
   async function analyse(event){
     event.preventDefault();
-    setLoading(true);
-    setAssessment(null);
-    setAssessmentError('');
+    setLoading(true);setAssessment(null);setAssessmentError('');
     const form=new FormData(event.currentTarget);
+    const animalId=String(form.get('animalId')||'');
+    const animal=animals.find(item=>item.id===animalId);
     const enteredTemperature=form.get('temperature')?Number(form.get('temperature')):undefined;
     const inputs={
-      animalId:String(form.get('animalId')||''),
+      animalId,species:animal?.species||'',breed:animal?.breed||'',
+      age:Number.isFinite(parseFloat(animal?.age))?parseFloat(animal.age):undefined,sex:String(form.get('sex')||animal?.gender||'Unknown'),
       symptoms:form.getAll('symptoms'),
       temperature:enteredTemperature===undefined?undefined:settings.temperatureUnit==='Fahrenheit (°F)'?(enteredTemperature-32)*5/9:enteredTemperature,
-      temperatureUnit:settings.temperatureUnit,
-      heartRate:form.get('heartRate')?Number(form.get('heartRate')):undefined,
-      feedIntake:form.get('feedIntake'),
-      activity:form.get('activity'),
-      description:String(form.get('description')||'').trim()
+      temperatureUnit:settings.temperatureUnit,duration:String(form.get('duration')||''),
+      appetite:String(form.get('appetite')||''),behaviour:String(form.get('behaviour')||''),
+      observations:String(form.get('description')||'').trim()
     };
     try{
-      const response=await assessAnimal(inputs);
-      if(response?.data?.validatedModel!==true)throw new Error('No validated veterinary model is configured.');
-      setAssessment({animalId:inputs.animalId,inputs,result:response.data,saved:false});
+      const result=await assessAnimal(inputs);
+      setAssessment({animalId,inputs,result});
       toast.success('Preliminary assessment complete');
     }catch(error){
       const message=error.response?.data?.message||error.message||'Could not complete the assessment. Check the server connection and try again.';
-      setAssessmentError(message);
-      toast.error(message);
+      setAssessmentError(message);toast.error(message);
     }finally{setLoading(false)}
-  }
-  async function save(){
-    if(!assessment||assessment.saved||saving)return;
-    setSaving(true);
-    try{
-      await saveAssessment(assessment);
-      setAssessment(previous=>({...previous,saved:true}));
-      toast.success('Assessment saved');
-    }catch(error){
-      toast.error(error.response?.data?.message||'Could not save this assessment. Please try again.');
-    }finally{setSaving(false)}
   }
   function downloadReport(){
     if(!assessment)return;
@@ -762,31 +747,49 @@ function AIDetection(){
       `Animal: ${animal?.name||assessment.animalId} (${assessment.animalId})`,
       `Species: ${animal?.species||'Not recorded'}`,
       `Assessment date: ${new Date().toLocaleString()}`,
-      `Reported symptoms: ${assessment.inputs.symptoms.join(', ')||'None selected'}`,
-      `Temperature: ${assessment.inputs.temperature===undefined?'Not recorded':settings.temperatureUnit==='Fahrenheit (°F)'?(assessment.inputs.temperature*9/5+32).toFixed(1):assessment.inputs.temperature} ${settings.temperatureUnit==='Fahrenheit (°F)'?'°F':'°C'}`,
-      `Heart rate: ${assessment.inputs.heartRate??'Not recorded'} BPM`,
-      `Feed intake: ${assessment.inputs.feedIntake}`,
-      `Activity: ${assessment.inputs.activity}`,
-      `Description: ${assessment.inputs.description||'None provided'}`,
+      `AI-assisted preliminary health risk assessment`,
+      `This is not a veterinary diagnosis.`,
       `Risk level: ${result.riskLevel}`,
-      `Disease identification: ${result.possibleConditions?.join(', ')||'No diagnosis made'}`,
-      `Assessment summary: ${result.summary||'Preliminary information only'}`,
-      `Reasoning: ${result.reasoning}`,
-      `Recommended next steps: ${result.recommendedNextSteps.join('; ')}`,
-      '',
-      'Preliminary information only — this is not a diagnosis. Consult a qualified veterinarian.'
+      `Summary: ${result.assessmentSummary}`,
+      `Possible health concerns: ${result.possibleHealthConcerns?.join('; ')||'None provided'}`,
+      `Recommended immediate actions: ${result.recommendedImmediateActions?.join('; ')||'None provided'}`,
+      `Warning signs: ${result.warningSigns?.join('; ')||'None provided'}`,
+      `Veterinary referral: ${result.veterinaryReferral?.required?'Required':'Not currently indicated'} — ${result.veterinaryReferral?.reason||''}`,
+      `Disclaimer: ${result.disclaimer}`
     ].join('\n');
-    const pdf=new jsPDF();
-    pdf.setFontSize(18);
-    pdf.text('AgriVet AI — Assessment Report',14,18);
-    pdf.setFontSize(10);
-    pdf.text(pdf.splitTextToSize(report,180),14,30);
-    pdf.save(`agrivet-assessment-${assessment.animalId}.pdf`);
+    const pdf=new jsPDF();pdf.setFontSize(18);pdf.text('AgriVet AI — Assessment Report',14,18);pdf.setFontSize(10);
+    pdf.text(pdf.splitTextToSize(report,180),14,30);pdf.save(`agrivet-assessment-${assessment.animalId}.pdf`);
     toast.success('Assessment report downloaded');
   }
   const result=assessment?.result;
-  return <><PageHeader title="AI Disease Detection" subtitle="A validated veterinary model is not configured; disease assessments are unavailable."/><div className="assessment-grid"><Card title="Animal Assessment"><form onSubmit={analyse} className="assessment-form"><label>Registered animal<select name="animalId" required defaultValue=""><option value="" disabled>Select an animal</option>{animals.map(animal=><option key={animal.id} value={animal.id}>{animal.id} — {animal.name}</option>)}</select></label><div className="symptom-grid">{['Fever','Loss of appetite','Reduced movement','Coughing','Breathing difficulty','Skin lesions','Mouth lesions','Swelling','Diarrhoea','Reduced milk production','Abnormal behaviour'].map(symptom=><label key={symptom}><input name="symptoms" type="checkbox" value={symptom}/> {symptom}</label>)}</div><div className="fields"><label>Body temperature ({settings.temperatureUnit==='Fahrenheit (°F)'?'°F':'°C'})<input name="temperature" type="number" step="0.1"/></label><label>Heart rate (BPM)<input name="heartRate" type="number"/></label><label>Feed intake<select name="feedIntake"><option>Normal</option><option>Reduced</option><option>Not eating</option></select></label><label>Activity<select name="activity"><option>Normal</option><option>Reduced</option><option>Severe change</option></select></label></div><label>Additional description<textarea name="description" placeholder="Describe observed changes"/></label><button className="btn primary" disabled={loading||animals.length===0}>{loading?'Checking service...':'Request Assessment'}</button>{assessmentError&&<p className="inline-error" role="alert">{assessmentError}</p>}</form></Card>
-  <Card title="AI Assessment Result">{result?<div className="assessment-result"><span className="disclaimer">Preliminary information only — this tool does not diagnose or identify diseases.</span><h3>Assessment summary</h3><p>{result.summary}</p><h3>Disease identification</h3><p>{result.possibleConditions?.length?result.possibleConditions.join(', '):'No specific disease identified from the submitted observations.'}</p><h3>Review priority</h3><RiskBadge risk={result.riskLevel}/><h3>Reported observations</h3>{result.reportedDetails?.length?<ul>{result.reportedDetails.map((detail,index)=><li key={`${detail}-${index}`}>{detail}</li>)}</ul>:<p>No symptoms or measurements were entered.</p>}<h3>Reasoning</h3><p>{result.reasoning}</p><h3>Recommended next steps</h3><ul>{result.recommendedNextSteps.map(step=><li key={step}>{step}</li>)}</ul><div className="form-actions"><button className="btn light" disabled={saving||assessment.saved} onClick={save}>{assessment.saved?'Saved':saving?'Saving...':'Save Assessment'}</button><button className="btn primary" onClick={downloadReport}>Download Report</button></div></div>:<div className="empty-state"><ShieldPlus size={38}/><h3>Disease assessment unavailable</h3><p>No validated veterinary model is configured. No diagnosis or risk classification will be generated. Contact a veterinarian for animal-specific assessment.</p></div>}</Card></div></>;
+  return <><PageHeader title="AI Disease Detection" subtitle="AI-assisted preliminary health risk assessment"/><div className="assessment-grid"><Card title="Animal Assessment"><form onSubmit={analyse} className="assessment-form">
+    <label>Registered animal<select name="animalId" required defaultValue=""><option value="" disabled>Select an animal</option>{animals.map(animal=><option key={animal.id} value={animal.id}>{animal.id} — {animal.name}</option>)}</select></label>
+    <label>Sex<select name="sex" required defaultValue="Unknown"><option value="Unknown">Unknown</option><option>Male</option><option>Female</option><option>Neutered</option><option>Spayed</option></select></label>
+    <div className="symptom-grid">{['Fever','Loss of appetite','Reduced movement','Coughing','Breathing difficulty','Severe breathing difficulty','Skin lesions','Mouth lesions','Swelling','Diarrhoea','Reduced milk production','Abnormal behaviour','Collapse','Seizure'].map(symptom=><label key={symptom}><input name="symptoms" type="checkbox" value={symptom}/> {symptom}</label>)}</div>
+    <div className="fields">
+      <label>Body temperature ({settings.temperatureUnit==='Fahrenheit (°F)'?'°F':'°C'})<input name="temperature" type="number" step="0.1"/></label>
+      <label>Symptom duration (for example 2 days)<input name="duration" required/></label>
+      <label>Appetite<select name="appetite" required defaultValue=""><option value="" disabled>Select appetite</option><option>Normal</option><option>Reduced</option><option>Not eating</option></select></label>
+      <label>Behaviour<select name="behaviour" required defaultValue=""><option value="" disabled>Select behaviour</option><option>Normal</option><option>Quiet or withdrawn</option><option>Restless or distressed</option><option>Collapse or unable to stand</option></select></label>
+    </div>
+    <label>Additional observations<textarea name="description" placeholder="Describe observed changes"/></label>
+    <button className="btn primary" disabled={loading||animals.length===0}>{loading?'Assessing symptoms...':'Request Assessment'}</button>
+    {assessmentError&&<p className="inline-error" role="alert">{assessmentError}</p>}
+  </form></Card>
+  <Card title="AI Assessment Result">{result?<div className="assessment-result">
+    <span className="disclaimer"><b>AI-assisted preliminary health risk assessment</b><br/>This is not a veterinary diagnosis.</span>
+    <h3>Assessment summary</h3><p>{result.assessmentSummary}</p>
+    <h3>Possible health concerns</h3>{result.possibleHealthConcerns?.length?<ul>{result.possibleHealthConcerns.map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul>:<p>No concerns were identified.</p>}
+    <h3>Risk level</h3><RiskBadge risk={result.riskLevel}/>
+    {result.riskLevel==='emergency'&&<p className="inline-error" role="alert">Emergency signs reported: seek immediate veterinary care now. Do not wait for further AI assessment.</p>}
+    <h3>Observed symptoms</h3>{result.observedSymptoms?.length?<ul>{result.observedSymptoms.map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul>:<p>No symptoms were reported.</p>}
+    <h3>Recommended immediate actions</h3><ul>{result.recommendedImmediateActions?.map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul>
+    <h3>Warning signs</h3><ul>{result.warningSigns?.map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul>
+    <h3>Veterinary referral</h3><p>{result.veterinaryReferral?.required?'Required':'Not currently indicated'} — {result.veterinaryReferral?.urgency||''}. {result.veterinaryReferral?.reason||''}</p>
+    {result.missingInformation?.length&&<><h3>Additional information needed</h3><ul>{result.missingInformation.map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul></>}
+    <h3>Disclaimer</h3><p>{result.disclaimer}</p>
+    <div className="form-actions"><button className="btn primary" onClick={downloadReport}>Download Report</button></div>
+  </div>:<div className="empty-state"><ShieldPlus size={38}/><h3>AI-assisted preliminary health risk assessment</h3><p>Submit observed symptoms for a non-diagnostic preliminary assessment. This is not a veterinary diagnosis.</p></div>}</Card></div></>;
 }
 
 function GenericModule({title,subtitle,type='records'}){
