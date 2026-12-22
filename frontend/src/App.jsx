@@ -739,22 +739,34 @@ function AIDetection(){
     if(!assessment)return;
     const animal=animals.find(item=>item.id===assessment.animalId);
     const result=assessment.result;
-    const report=[
-      `Animal: ${animal?.name||assessment.animalId} (${assessment.animalId})`,
-      `Species: ${animal?.species||'Not recorded'}`,
-      `Assessment date: ${new Date().toLocaleString()}`,
-      `AI-assisted preliminary health risk assessment`,
-      `This is not a veterinary diagnosis.`,
-      `Risk level: ${result.riskLevel}`,
-      `Summary: ${result.assessmentSummary}`,
-      `Possible health concerns: ${result.possibleHealthConcerns?.join('; ')||'None provided'}`,
-      `Recommended immediate actions: ${result.recommendedImmediateActions?.join('; ')||'None provided'}`,
-      `Warning signs: ${result.warningSigns?.join('; ')||'None provided'}`,
-      `Veterinary referral: ${result.veterinaryReferral?.required?'Required':'Not currently indicated'} — ${result.veterinaryReferral?.reason||''}`,
-      `Disclaimer: ${result.disclaimer}`
-    ].join('\n');
-    const pdf=new jsPDF();pdf.setFontSize(18);pdf.text('AgriVet AI — Assessment Report',14,18);pdf.setFontSize(10);
-    pdf.text(pdf.splitTextToSize(report,180),14,30);pdf.save(`agrivet-assessment-${assessment.animalId}.pdf`);
+    const generated=new Date();
+    const doc=createBrandedPdf({documentTitle:'Assessment Report',documentSubtitle:`Generated ${generated.toLocaleString()}`});
+    doc.pageTitle('AI Health Risk Assessment','AI-assisted preliminary health risk assessment · This is not a veterinary diagnosis.');
+    doc.infoGrid('Animal details',[
+      {label:'Animal',value:animal?.name||assessment.animalId},
+      {label:'Animal ID',value:assessment.animalId},
+      {label:'Species',value:animal?.species||'Not recorded'},
+      {label:'Assessment date',value:generated.toLocaleString()}
+    ]);
+    // Risk level + referral strip
+    const riskStyle=pdfRiskStyle(result.riskLevel);
+    doc.ensureSpace(20);
+    const {pdf,margin,contentWidth}=doc;const top=doc.y;
+    pdf.setFillColor(255,255,255);pdf.setDrawColor(...PDF_COLORS.border);pdf.setLineWidth(0.3);pdf.roundedRect(margin,top,contentWidth,15,1.2,1.2,'FD');
+    pdf.setFillColor(...riskStyle.dot);pdf.rect(margin,top,1.2,15,'F');
+    pdf.setTextColor(...PDF_COLORS.muted);pdf.setFont('helvetica','normal');pdf.setFontSize(7.5);pdf.text('RISK LEVEL',margin+5,top+5.5);
+    doc.badge(result.riskLevel||'Unknown',riskStyle,margin+5,top+11.5);
+    pdf.setTextColor(...PDF_COLORS.muted);pdf.setFontSize(7.5);pdf.text('VETERINARY REFERRAL',margin+contentWidth/2,top+5.5);
+    const referralRequired=Boolean(result.veterinaryReferral?.required);
+    doc.badge(referralRequired?'Required':'Not currently indicated',referralRequired?PDF_RISK_STYLES.critical:PDF_RISK_STYLES.healthy,margin+contentWidth/2,top+11.5);
+    doc.y=top+19;
+    doc.paragraphCard('Assessment summary',result.assessmentSummary||'No summary provided.');
+    doc.listCard('Possible health concerns',result.possibleHealthConcerns);
+    doc.listCard('Recommended immediate actions',result.recommendedImmediateActions);
+    doc.listCard('Warning signs to watch',result.warningSigns);
+    if(result.veterinaryReferral?.reason)doc.calloutBox(referralRequired?'Veterinary referral required':'Veterinary referral',result.veterinaryReferral.reason,referralRequired?{fill:[253,235,236],border:[240,190,194],text:[180,35,44]}:{fill:[237,247,238],border:[190,224,193],text:[45,122,50]});
+    doc.calloutBox('Disclaimer',result.disclaimer||'This report is for information only and is not a veterinary diagnosis. Consult a qualified veterinarian.',{fill:[255,246,223],border:[236,217,158],text:[122,82,0]});
+    doc.save(`agrivet-assessment-${assessment.animalId}.pdf`);
     toast.success('Assessment report downloaded');
   }
   const result=assessment?.result;
@@ -963,8 +975,26 @@ function Reports(){
   const {animals}=useAnimals();const {t}=useLanguage();const [kind,setKind]=useState('Farm health report');const [animalId,setAnimalId]=useState('');const [from,setFrom]=useState('');const [to,setTo]=useState('');const [preview,setPreview]=useState(false);
   const selected=animals.find(animal=>animal.id===animalId);
   const records=selected?[selected]:animals;
-  function reportText(){return [`AgriVet AI — ${kind}`,`Generated: ${new Date().toLocaleString()}`,`Report period: ${from||'All available'} to ${to||'Present'}`,'',...records.map(animal=>`${animal.id} | ${animal.name} | ${animal.species} | ${animal.breed||'Breed not recorded'} | ${animal.status}`),'','Veterinary disclaimer: This report summarizes recorded information and is not a diagnosis. Consult a qualified veterinarian.'].join('\n')}
-  function makePdf(){const pdf=new jsPDF();pdf.setFontSize(18);pdf.text('AgriVet AI',14,18);pdf.setFontSize(13);pdf.text(kind,14,29);pdf.setFontSize(9);const lines=pdf.splitTextToSize(reportText().replace('AgriVet AI — '+kind+'\n',''),180);pdf.text(lines,14,38);pdf.save('agrivet-health-report.pdf');toast.success('PDF report downloaded')}
+  function makePdf(){
+    const generated=new Date();
+    const doc=createBrandedPdf({documentTitle:kind,documentSubtitle:`Generated ${generated.toLocaleString()}`});
+    doc.pageTitle(kind,'Summary of recorded livestock information');
+    doc.infoGrid('Report details',[
+      {label:'Report type',value:kind},
+      {label:'Report period',value:`${from||'All available'} to ${to||'Present'}`},
+      {label:'Animals included',value:String(records.length)},
+      {label:'Generated',value:generated.toLocaleString()}
+    ]);
+    const riskLabel={Healthy:'Healthy',Moderate:'Observation',Critical:'High risk'};
+    if(records.length)doc.table('Livestock records',[
+      {key:'id',label:'Animal ID',width:0.16},{key:'name',label:'Name',width:0.2},{key:'species',label:'Species',width:0.14},
+      {key:'breed',label:'Breed',width:0.2},{key:'status',label:'Health status',width:0.3,badge:true}
+    ],records.map(animal=>({id:animal.id,name:animal.name,species:animal.species,breed:animal.breed||'Not recorded',
+      status:{text:animal.status||riskLabel[animal.risk]||animal.risk||'Unknown',style:pdfRiskStyle(animal.risk==='Critical'?'critical':animal.risk)}})));
+    else doc.paragraphCard('Livestock records','No animals match this report.');
+    doc.calloutBox('Veterinary disclaimer','This report summarizes recorded information and is not a diagnosis. Consult a qualified veterinarian.',{fill:[255,246,223],border:[236,217,158],text:[122,82,0]});
+    doc.save('agrivet-health-report.pdf');toast.success('PDF report downloaded');
+  }
   function makeCsv(){const rows=[['Animal ID','Name','Species','Breed','Health status'],...records.map(a=>[a.id,a.name,a.species,a.breed||'',a.status])];downloadFile('agrivet-health-report.csv',rows.map(row=>row.map(escapeCsv).join(',')).join('\n'),'text/csv');toast.success('CSV report downloaded')}
   return <><PageHeader title="Health Reports" subtitle="Build downloadable reports from registered livestock records"/>
     <div className="report-builder"><Card title="Report configuration"><div className="report-form"><label>{t('Report type')}<select value={kind} onChange={event=>{setKind(event.target.value);setPreview(false)}}>{['Farm health report','Individual animal report','AI assessment report','Vaccination report','Nutrition report','Fertility report','Sensor report'].map(item=><option key={item}>{t(item)}</option>)}</select></label><label>{t('Animal')}<select value={animalId} onChange={event=>{setAnimalId(event.target.value);setPreview(false)}}><option value="">{t('All animals / farm report')}</option>{animals.map(animal=><option key={animal.id} value={animal.id}>{animal.id} — {animal.name}</option>)}</select></label><label>{t('From')}<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>{t('To')}<input type="date" value={to} onChange={event=>setTo(event.target.value)}/></label><button className="btn primary" onClick={()=>setPreview(true)}>{t('Generate report preview')}</button></div></Card>
@@ -990,6 +1020,174 @@ function downloadFile(filename,content,type){
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function escapeCsv(value){return `"${String(value??'').replaceAll('"','""')}"`}
+
+// ---------- Branded PDF export (matches the dashboard theme) ----------
+const PDF_COLORS={
+  maroon:[133,29,37],dark:[100,21,27],stripe:[122,26,33],brandTint:[239,207,209],
+  text:[34,34,34],muted:[107,114,128],border:[226,228,231],headFill:[250,250,250],page:[246,247,248]
+};
+const PDF_RISK_STYLES={
+  healthy:{fill:[237,247,238],text:[45,122,50],dot:[76,175,80]},
+  moderate:{fill:[255,246,223],text:[154,101,0],dot:[245,158,11]},
+  critical:{fill:[253,235,236],text:[180,35,44],dot:[220,38,38]}
+};
+function pdfRiskStyle(risk){
+  const value=String(risk||'').toLowerCase();
+  if(['low','healthy','normal','none'].includes(value))return PDF_RISK_STYLES.healthy;
+  if(['moderate','medium','observation'].includes(value))return PDF_RISK_STYLES.moderate;
+  return PDF_RISK_STYLES.critical;
+}
+// The built-in PDF fonts only cover Latin-1/WinAnsi; other characters (e.g. the non-breaking hyphen U+2011
+// that AI text often contains) make jsPDF switch to a broken spaced-out encoding, so normalise them first.
+function pdfSafe(value){
+  return String(value??'')
+    .replace(/[\u2010-\u2012\u2212]/g,'-').replace(/[\u2013]/g,'–').replace(/[\u2014\u2015]/g,'—')
+    .replace(/[\u2018\u2019\u201A]/g,"'").replace(/[\u201C\u201D\u201E]/g,'"').replace(/\u2026/g,'...')
+    .replace(/[\u00A0\u2007\u202F\u2009\u200A]/g,' ').replace(/[\u200B-\u200D\uFEFF]/g,'')
+    .replace(/\u2265/g,'>=').replace(/\u2264/g,'<=').replace(/\u2022/g,'-')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF–—'"•€]/g,'');
+}
+function createBrandedPdf({documentTitle,documentSubtitle}){
+  const pdf=new jsPDF({unit:'mm',format:'a4'});
+  const pageWidth=pdf.internal.pageSize.getWidth();
+  const pageHeight=pdf.internal.pageSize.getHeight();
+  const margin=14;
+  const contentWidth=pageWidth-margin*2;
+  const footerHeight=16;
+  let y=0;
+  const setColor=(kind,color)=>kind==='fill'?pdf.setFillColor(...color):kind==='draw'?pdf.setDrawColor(...color):pdf.setTextColor(...color);
+  function drawHeader(){
+    setColor('fill',PDF_COLORS.dark);pdf.rect(0,0,pageWidth,24,'F');
+    // Angled stripe, like the dashboard top bar
+    setColor('fill',PDF_COLORS.stripe);pdf.triangle(78,0,108,0,63,24,'F');pdf.triangle(108,0,63,24,93,24,'F');
+    setColor('fill',[255,255,255]);pdf.roundedRect(margin,6.5,11,11,1.5,1.5,'F');
+    setColor('text',PDF_COLORS.maroon);pdf.setFont('helvetica','bold');pdf.setFontSize(8.5);pdf.text('AV',margin+5.5,13.4,{align:'center'});
+    setColor('text',[255,255,255]);pdf.setFontSize(15);pdf.text('AgriVet',margin+15,14.2);
+    const brandWidth=pdf.getTextWidth('AgriVet');
+    setColor('text',PDF_COLORS.brandTint);pdf.setFont('helvetica','normal');pdf.text(' AI',margin+15+brandWidth,14.2);
+    setColor('text',[255,255,255]);pdf.setFont('helvetica','bold');pdf.setFontSize(10);pdf.text(pdfSafe(documentTitle),pageWidth-margin,11,{align:'right'});
+    setColor('text',PDF_COLORS.brandTint);pdf.setFont('helvetica','normal');pdf.setFontSize(8);pdf.text(pdfSafe(documentSubtitle),pageWidth-margin,16.5,{align:'right'});
+    y=31;
+  }
+  function addPage(){pdf.addPage();drawHeader()}
+  function ensureSpace(height){if(y+height>pageHeight-footerHeight)addPage()}
+  function wrap(text,width,size){pdf.setFontSize(size);return pdf.splitTextToSize(pdfSafe(text),width)}
+  function pageTitle(title,subtitle){
+    setColor('text',PDF_COLORS.text);pdf.setFont('helvetica','bold');pdf.setFontSize(16);pdf.text(pdfSafe(title),margin,y+4);
+    if(subtitle){setColor('text',PDF_COLORS.muted);pdf.setFont('helvetica','normal');pdf.setFontSize(8.5);pdf.text(pdfSafe(subtitle),margin,y+10)}
+    y+=subtitle?15:10;
+  }
+  // A white card with the dashboard's 39px-style header strip.
+  function cardHeader(title,height){
+    setColor('fill',[255,255,255]);setColor('draw',PDF_COLORS.border);pdf.setLineWidth(0.3);
+    pdf.roundedRect(margin,y,contentWidth,height,1.2,1.2,'FD');
+    pdf.line(margin,y+8,margin+contentWidth,y+8);
+    setColor('fill',PDF_COLORS.maroon);pdf.rect(margin,y+2.2,0.9,3.6,'F');
+    setColor('text',PDF_COLORS.text);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);pdf.text(pdfSafe(title),margin+4,y+5.4);
+  }
+  function infoGrid(title,fields){
+    const columns=Math.min(4,fields.length);const cellWidth=(contentWidth-8)/columns;
+    const rows=Math.ceil(fields.length/columns);const height=9+rows*12;
+    ensureSpace(height+4);cardHeader(title,height);
+    fields.forEach((field,index)=>{
+      const x=margin+4+(index%columns)*cellWidth;const top=y+12.5+Math.floor(index/columns)*12;
+      setColor('text',PDF_COLORS.muted);pdf.setFont('helvetica','normal');pdf.setFontSize(7.5);pdf.text(pdfSafe(field.label).toUpperCase(),x,top);
+      setColor('text',PDF_COLORS.text);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);
+      pdf.text(pdf.splitTextToSize(pdfSafe(field.value||'—'),cellWidth-4)[0],x,top+5);
+    });
+    y+=height+4;
+  }
+  function badge(text,style,x,baseline){
+    pdf.setFont('helvetica','bold');pdf.setFontSize(8);
+    const label=pdfSafe(text).toUpperCase();const width=pdf.getTextWidth(label)+9;
+    setColor('fill',style.fill);pdf.roundedRect(x,baseline-4.2,width,6,3,3,'F');
+    setColor('fill',style.dot);pdf.circle(x+3.2,baseline-1.2,0.9,'F');
+    setColor('text',style.text);pdf.text(label,x+5.4,baseline);
+    return width;
+  }
+  function paragraphCard(title,text){
+    const lines=wrap(text,contentWidth-8,9);const lineHeight=4.4;
+    const height=11+lines.length*lineHeight;
+    ensureSpace(Math.min(height,60)+5);
+    if(y+height>pageHeight-footerHeight){ // long text: let it flow without a card frame
+      setColor('text',PDF_COLORS.text);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);pdf.text(pdfSafe(title),margin,y+4);y+=8;
+      pdf.setFont('helvetica','normal');pdf.setFontSize(9);setColor('text',[68,68,68]);
+      lines.forEach(line=>{ensureSpace(lineHeight);pdf.text(line,margin,y+3);y+=lineHeight});y+=5;return;
+    }
+    cardHeader(title,height);
+    setColor('text',[68,68,68]);pdf.setFont('helvetica','normal');pdf.setFontSize(9);
+    pdf.text(lines,margin+4,y+13,{lineHeightFactor:1.4});
+    y+=height+4;
+  }
+  function listCard(title,items){
+    const list=(items&&items.length?items:['None provided']).map(item=>wrap(item,contentWidth-14,9));
+    const lineHeight=4.2;
+    const height=10+list.reduce((sum,lines)=>sum+lines.length*lineHeight+0.9,0)+2;
+    ensureSpace(Math.min(height,50)+5);
+    const fits=y+height<=pageHeight-footerHeight;
+    if(fits)cardHeader(title,height);
+    else{setColor('text',PDF_COLORS.text);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);pdf.text(pdfSafe(title),margin,y+4);y+=-3}
+    let cursor=y+13;
+    pdf.setFont('helvetica','normal');pdf.setFontSize(9);
+    list.forEach(lines=>{
+      if(!fits&&cursor+lines.length*lineHeight>pageHeight-footerHeight){addPage();cursor=y+4}
+      setColor('fill',PDF_COLORS.maroon);pdf.circle(margin+5.5,cursor-1.2,0.8,'F');
+      setColor('text',[68,68,68]);pdf.text(lines,margin+9,cursor,{lineHeightFactor:1.4});
+      cursor+=lines.length*lineHeight+0.9;
+    });
+    y=fits?y+height+4:cursor+4;
+  }
+  function calloutBox(title,text,style){
+    const lines=wrap(text,contentWidth-10,8.5);const height=10+lines.length*4.1;
+    ensureSpace(height+4);
+    setColor('fill',style.fill);setColor('draw',style.border);pdf.setLineWidth(0.3);
+    pdf.roundedRect(margin,y,contentWidth,height,1.2,1.2,'FD');
+    setColor('text',style.text);pdf.setFont('helvetica','bold');pdf.setFontSize(9);pdf.text(pdfSafe(title),margin+5,y+6);
+    pdf.setFont('helvetica','normal');pdf.setFontSize(8.5);pdf.text(lines,margin+5,y+10.5,{lineHeightFactor:1.35});
+    y+=height+4;
+  }
+  function table(title,columns,rows){
+    const rowHeight=8;const widths=columns.map(column=>column.width*contentWidth);
+    const drawHead=()=>{
+      ensureSpace(20);cardHeader(title,8+rowHeight);y+=8;
+      setColor('fill',PDF_COLORS.headFill);pdf.rect(margin+0.15,y,contentWidth-0.3,rowHeight,'F');
+      setColor('text',[119,119,119]);pdf.setFont('helvetica','bold');pdf.setFontSize(8);
+      let x=margin+3;columns.forEach((column,index)=>{pdf.text(pdfSafe(column.label),x,y+5.3);x+=widths[index]});
+      y+=rowHeight;
+    };
+    drawHead();
+    rows.forEach(row=>{
+      if(y+rowHeight>pageHeight-footerHeight){addPage();drawHead()}
+      setColor('draw',PDF_COLORS.border);pdf.line(margin,y,margin+contentWidth,y);
+      pdf.line(margin,y,margin,y+rowHeight);pdf.line(margin+contentWidth,y,margin+contentWidth,y+rowHeight);
+      let x=margin+3;
+      columns.forEach((column,index)=>{
+        const cell=row[column.key];
+        if(column.badge){badge(cell.text,cell.style,x-1,y+5.5)}
+        else{setColor('text',index===0?PDF_COLORS.maroon:PDF_COLORS.text);pdf.setFont('helvetica',index===0?'bold':'normal');pdf.setFontSize(8.5);pdf.text(pdf.splitTextToSize(pdfSafe(cell||'—'),widths[index]-4)[0],x,y+5.3)}
+        x+=widths[index];
+      });
+      y+=rowHeight;
+    });
+    setColor('draw',PDF_COLORS.border);pdf.line(margin,y,margin+contentWidth,y);
+    y+=6;
+  }
+  function finalize(){
+    const pages=pdf.getNumberOfPages();
+    for(let page=1;page<=pages;page+=1){
+      pdf.setPage(page);
+      setColor('draw',PDF_COLORS.border);pdf.setLineWidth(0.3);pdf.line(margin,pageHeight-11,pageWidth-margin,pageHeight-11);
+      setColor('text',PDF_COLORS.muted);pdf.setFont('helvetica','normal');pdf.setFontSize(7.5);
+      pdf.text('AgriVet AI  ·  AI-assisted information only — not a veterinary diagnosis',margin,pageHeight-6.5);
+      pdf.text(`Page ${page} of ${pages}`,pageWidth-margin,pageHeight-6.5,{align:'right'});
+    }
+  }
+  function save(filename){finalize();pdf.save(filename)}
+  drawHeader();
+  return {pdf,pageTitle,infoGrid,badge,paragraphCard,listCard,calloutBox,table,save,finalize,
+    get y(){return y},set y(value){y=value},margin,contentWidth,ensureSpace};
+}
+
 
 function Profile(){
   const {animals,setAnimals,loading:animalsLoading}=useAnimals();
