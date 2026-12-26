@@ -11,6 +11,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Res
 import { REPORT_LOCALES, csvWithBom, downloadReportPdf, escapeHtml as reportEscape, html as reportHtml, listBlock, reportTranslator, riskLabel, riskTone, tableBlock } from './reportPdf';
 import QRCode from 'qrcode';
 import { assessAnimal, createAnimal, createAccount, createContactMessage, createModuleRecord, createSupportTicket, deleteAnimal as deleteAnimalRequest, getAnimals, getModuleRecords, getProjectSettings, getSpeechAudio, getSupportTickets, translateTexts, googleLogin as googleLoginRequest, login as loginRequest, saveAssessment, saveProjectSettings, sendChat, sendVoiceGuide } from './services';
+import VeterinaryDashboard from './VeterinaryDashboard';
 import './App.css';
 
 const demoAnimals = [];
@@ -430,6 +431,7 @@ const nav = [
   ['/fertility','Fertility Management',Activity], ['/nutrition','Nutrition Monitoring',Leaf],
   ['/vaccination','Vaccination Tracker',Syringe],
   ['/veterinary','Veterinary Finder',Stethoscope], ['/ai-assistant','AI Assistant',MessageCircle],
+  ['/vet-dashboard/dashboard','Veterinary Dashboard',ShieldPlus],
   ['/analytics','Analytics',BarChart3], ['/reports','Health Reports',FileText],
   ['/sensors','Sensor Management',Cpu], ['/notifications','Notifications',Bell],
   ['/settings','Settings',SettingsIcon], ['/contact','Contact',ContactIcon], ['/support','Support',CircleHelp]
@@ -2357,9 +2359,45 @@ function authErrorMessage(error,fallback){
 function Login(){
   const navigate=useNavigate();
   const {language,setLanguage,t}=useLanguage();const [busy,setBusy]=useState(false);
-  async function submit(event){event.preventDefault();setBusy(true);const form=new FormData(event.currentTarget);try{const result=await loginRequest(form.get('email'),form.get('password'));saveAuthResult(result);navigate('/')}catch(error){toast.error(error.response?.data?.message||'Unable to sign in')}finally{setBusy(false)}}
-  async function googleSignIn(credential){setBusy(true);try{const result=await googleLoginRequest(credential);saveAuthResult(result);if(result.needsSetup)toast('Complete your farm details in Settings');navigate(result.needsSetup?'/settings':'/')}catch(error){toast.error(authErrorMessage(error,'Google sign-in failed'))}finally{setBusy(false)}}
-  return <div className="login-page"><form className="login-card" onSubmit={submit}><div className="login-language"><label htmlFor="login-language">{t('Language')}</label><select id="login-language" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select></div><div className="brand login-brand"><div className="brand-mark"><PawPrint size={20}/></div><div><b>AgriVet</b><span>AI</span></div></div><h1>{t('Sign in')}</h1><label>{t('Email')}<input name="email" type="email" autoComplete="email" required/></label><label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required/></label><button className="btn primary" disabled={busy}>{busy?'Signing in...':t('Sign in')}</button><AuthDivider/><GoogleSignInButton onCredential={googleSignIn}/><button type="button" className="text-action" onClick={()=>navigate('/register')}>{t('Create farmer account')}</button></form></div>
+  async function submit(event,portal){event.preventDefault();setBusy(true);const form=new FormData(event.currentTarget);
+    try{
+      const result=await loginRequest(form.get('email'),form.get('password'));
+      const role=result.user?.role;
+      if(portal==='veterinary'&&!['Veterinarian','Administrator'].includes(role))throw new Error('This account is not authorized for the Veterinary Dashboard.');
+      if(portal==='farmer'&&role&&role!== 'Farmer')throw new Error('This account is not a Farmer account.');
+      saveAuthResult(result);
+      navigate(portal==='veterinary'?'/vet-dashboard/dashboard':'/');
+    }catch(error){toast.error(error.response?.data?.message||error.message||'Unable to sign in')}finally{setBusy(false)}
+  }
+  async function googleSignIn(credential,portal){setBusy(true);try{const result=await googleLoginRequest(credential);const role=result.user?.role;if(portal==='veterinary'&&!['Veterinarian','Administrator'].includes(role))throw new Error('This account is not authorized for the Veterinary Dashboard.');if(portal==='farmer'&&role&&role!== 'Farmer')throw new Error('This account is not a Farmer account.');saveAuthResult(result);if(result.needsSetup)toast('Complete your farm details in Settings');navigate(portal==='veterinary'?'/vet-dashboard/dashboard':result.needsSetup?'/settings':'/')}catch(error){toast.error(error.response?.data?.message||error.message||'Google sign-in failed')}finally{setBusy(false)}}
+  return <div className="login-page portal-login-page">
+    <div className="portal-login">
+      <div className="portal-login-header">
+        <div className="brand login-brand"><div className="brand-mark"><PawPrint size={20}/></div><div><b>AgriVet</b><span>AI</span></div></div>
+        <div className="login-language"><label htmlFor="login-language">{t('Language')}</label><select id="login-language" value={language} onChange={event=>setLanguage(event.target.value)}><option>English</option><option>Tamil</option><option>Hindi</option></select></div>
+      </div>
+      <h1 className="portal-title">Choose your dashboard</h1>
+      <p className="portal-subtitle">Sign in to the workspace assigned to your role.</p>
+      <div className="portal-grid">
+        <form className="portal-card farmer-portal" onSubmit={event=>submit(event,'farmer')}>
+          <div className="portal-card-head"><div className="portal-icon"><PawPrint size={23}/></div><div><h2>Farmer Dashboard</h2><p>Livestock, health and farm management</p></div></div>
+          <label>{t('Email')}<input name="email" type="email" autoComplete="email" required/></label>
+          <label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required/></label>
+          <button className="btn primary" disabled={busy}>{busy?'Signing in...': 'Sign in to Farmer Dashboard'}</button>
+          <AuthDivider/><GoogleSignInButton onCredential={credential=>googleSignIn(credential,'farmer')}/>
+          <button type="button" className="text-action" onClick={()=>navigate('/register')}>{t('Create farmer account')}</button>
+        </form>
+        <form className="portal-card veterinary-portal" onSubmit={event=>submit(event,'veterinary')}>
+          <div className="portal-card-head"><div className="portal-icon"><Stethoscope size={23}/></div><div><h2>Veterinary Dashboard</h2><p>Consultations, records and outbreak management</p></div></div>
+          <label>{t('Email')}<input name="email" type="email" autoComplete="email" required/></label>
+          <label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required/></label>
+          <button className="btn primary veterinary-signin" disabled={busy}>{busy?'Signing in...': 'Sign in to Veterinary Dashboard'}</button>
+          <AuthDivider/><GoogleSignInButton onCredential={credential=>googleSignIn(credential,'veterinary')}/>
+          <p className="portal-role-note">Veterinarian or administrator account required.</p>
+        </form>
+      </div>
+    </div>
+  </div>
 }
 function Register(){
   const navigate=useNavigate();const {t}=useLanguage();const [busy,setBusy]=useState(false);
@@ -2503,6 +2541,12 @@ function Notifications(){
 }
 
 function PrivateRoute(){return localStorage.getItem('agrivet-token')?<Outlet/>:<Navigate to="/login" replace/>}
+function VeterinaryRoute(){
+  let user=null;
+  try{user=JSON.parse(localStorage.getItem('agrivet-user')||'null')}catch{user=null}
+  if(!['Veterinarian','Administrator'].includes(user?.role))return <Navigate to="/" replace/>;
+  return <Outlet/>;
+}
 export default function App(){
   const [language,setLanguageState]=useState(()=>localStorage.getItem('agrivet-language')||'English');
   const [settings,setSettings]=useState(loadProjectSettings);
@@ -2532,7 +2576,11 @@ export default function App(){
   const chatValue=useMemo(()=>({messages:chatMessages,askChat,busy:chatBusy}),[chatMessages,chatBusy,language]);
   return <LanguageContext.Provider value={languageValue}><ProjectSettingsContext.Provider value={{settings,setSettings}}><AnimalsContext.Provider value={{animals,setAnimals,loading:animalsLoading}}><ChatContext.Provider value={chatValue}><BrowserRouter><Toaster position="top-right"/><Routes>
     <Route path="/login" element={<Login/>}/><Route path="/register" element={<Register/>}/>
-    <Route element={<PrivateRoute/>}><Route element={<Layout/>}>
+    <Route element={<PrivateRoute/>}>
+      <Route element={<VeterinaryRoute/>}>
+        <Route path="/vet-dashboard/*" element={<VeterinaryDashboard/>}/>
+      </Route>
+      <Route element={<Layout/>}>
       <Route path="/" element={<Dashboard/>}/><Route path="/livestock" element={<Livestock/>}/><Route path="/livestock/add" element={<AddLivestock/>}/><Route path="/livestock/:id" element={<Profile/>}/>
       <Route path="/ai-detection" element={<AIDetection/>}/>
       <Route path="/health-monitoring" element={<GenericModule title="Health Monitoring" subtitle="Clinical readings and trend analysis" type="health"/>}/>
@@ -2545,6 +2593,7 @@ export default function App(){
       <Route path="/sensors" element={<Sensors/>}/>
       <Route path="/notifications" element={<Notifications/>}/><Route path="/settings" element={<Settings/>}/><Route path="/contact" element={<Contact/>}/><Route path="/support" element={<Support/>}/>
       <Route path="*" element={<Navigate to="/" replace/>}/>
-    </Route></Route>
+      </Route>
+    </Route>
   </Routes></BrowserRouter></ChatContext.Provider></AnimalsContext.Provider></ProjectSettingsContext.Provider></LanguageContext.Provider>
 }

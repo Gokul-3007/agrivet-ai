@@ -16,6 +16,13 @@ const api = axios.create({
   timeout: 15000
 });
 
+export function getSocketUrl(){
+  const configured=import.meta.env.VITE_SOCKET_URL?.trim();
+  if(configured)return configured.replace(/\/$/, '');
+  const apiUrl=import.meta.env.PROD?productionApiUrl:configuredApiUrl||'http://localhost:5000/api';
+  return apiUrl.replace(/\/api\/?$/, '');
+}
+
 api.interceptors.request.use(config => {
   if(import.meta.env.PROD&&!productionApiUrl)return Promise.reject(new Error('VITE_API_URL must be set to the HTTPS deployed backend URL ending in /api.'));
   const token=localStorage.getItem('agrivet-token');
@@ -35,6 +42,16 @@ api.interceptors.response.use(response=>response,error=>{
 export async function getAnimals() {
   const { data } = await api.get('/animals');
   return data.data;
+}
+
+export async function veterinaryGet(path) {
+  const { data } = await api.get(`/veterinary${path}`);
+  return data;
+}
+
+export async function veterinaryRequest(method,path,body) {
+  const { data } = await api.request({method,url:`/veterinary${path}`,data:body});
+  return data;
 }
 
 export async function createAnimal(animal) {
