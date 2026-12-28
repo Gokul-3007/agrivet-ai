@@ -3,7 +3,29 @@ const mongoose=require('mongoose');
 
 async function seed(){
   if(!process.env.MONGODB_URI){console.log('Set MONGODB_URI before running seed. Demo records are already available without MongoDB.');process.exit(0)}
-  await mongoose.connect(process.env.MONGODB_URI);
+  await mongoose.connect(process.env.MONGODB_URI,{dbName:'agrivet_ai'});
+  const userSchema=new mongoose.Schema({
+    name:{type:String,required:true},
+    email:{type:String,required:true,lowercase:true,trim:true},
+    passwordHash:String,
+    authProvider:{type:String,default:'local'},
+    role:{type:String,enum:['Farmer','Veterinarian','Administrator'],default:'Farmer'},
+    accountStatus:{type:String,enum:['active','disabled'],default:'active'}
+  },{timestamps:true});
+  const User=mongoose.models.SeedUser||mongoose.model('SeedUser',userSchema,'users');
+  await User.updateOne(
+    {email:'shree03raksha07@gmail.com'},
+    {$set:{
+      name:'Shree Raksha',
+      email:'shree03raksha07@gmail.com',
+      passwordHash:'$2b$12$VfpE2B1S.zUOstInYbOhs.XBeM.0oTOC00oVshQLpNfDBvM1rldVm',
+      authProvider:'local',
+      role:'Veterinarian',
+      accountStatus:'active'
+    }},
+    {upsert:true}
+  );
+  console.log('Provisioned default veterinary account: shree03raksha07@gmail.com');
   const animalSchema=new mongoose.Schema({animalId:{type:String,unique:true},name:String,species:String,breed:String,gender:String,weightKg:Number,healthStatus:String,farm:String},{timestamps:true});
   const Animal=mongoose.models.SeedAnimal||mongoose.model('SeedAnimal',animalSchema);
   const records=[

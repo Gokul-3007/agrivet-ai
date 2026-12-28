@@ -32,6 +32,15 @@ const app=express();
 if(NODE_ENV==='production')app.set('trust proxy',1);
 const server=http.createServer(app);
 const io=new Server(server,{cors:{origin:CLIENT_ORIGINS,credentials:true}});
+io.on('connection',async(socket)=>{
+  try{
+    const identity=jwt.verify(socket.handshake.auth?.token||'',JWT_SECRET);
+    if(mongoConnected){
+      const user=await User.findById(identity.id).select('role accountStatus');
+      if(user&&user.accountStatus==='active'&&['Veterinarian','Administrator'].includes(user.role))socket.join('veterinary');
+    }else if(['Veterinarian','Administrator'].includes(identity.role))socket.join('veterinary');
+  }catch(error){/* Unauthenticated sockets remain unassigned. */}
+});
 app.use(helmet({crossOriginResourcePolicy:false}));
 app.use(cors(corsOptions));
 app.use(express.json({limit:'5mb'}));
@@ -997,6 +1006,8 @@ app.patch('/api/support/tickets/:id',async(req,res)=>{
   persistDemoStore();
   res.json({success:true,data:ticket});
 });
+
+require('./veterinaryRoutes')(app,io);
 
 app.use((req,res)=>res.status(404).json({success:false,message:'API route not found'}));
 app.use((err,req,res,next)=>{console.error(err);res.status(err.status||500).json({success:false,message:err.message||'Internal server error'})});
